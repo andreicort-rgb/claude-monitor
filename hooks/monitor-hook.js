@@ -137,6 +137,7 @@ async function handlePermission(input) {
 }
 
 async function main() {
+  if (process.env.CLAUDE_MONITOR_SKIP) return; // consulta do próprio monitor (assuntos do /compact)
   const raw = await readStdin();
   if (!raw.trim()) return;
   const input = JSON.parse(raw);

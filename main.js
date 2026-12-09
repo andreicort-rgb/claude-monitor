@@ -5,6 +5,7 @@ const fs = require('fs');
 const { makePng } = require('./lib/icon');
 const S = require('./lib/shared');
 const C = require('./lib/collector');
+const { identifyTopics } = require('./lib/topics');
 const H = require('./lib/hooks-installer');
 
 // No app instalado os hooks ficam fora do .asar (o Node do sistema precisa lê-los)
@@ -313,25 +314,44 @@ function typeInVsCode(command, text) {
   });
 }
 
-ipcMain.handle('session-command', async (_e, { sessionId, command, entrypoint, text }) => {
+// /compact: a IA lista os assuntos tratados desde o último /compact e todos entram
+// na instrução do resumo, para nenhum se perder. Sem IA, vale a lista pelos prompts.
+async function compactInstruction(sessionId) {
+  const prompts = C.phasePrompts(sessionId);
+  if (!prompts.length) return { text: '', source: 'none' };
+  const r = await identifyTopics(sessionId, prompts);
+  let topics = r.topics;
+  let source = r.topics ? 'ia' : 'prompts';
+  if (!topics) {
+    console.error('assuntos por IA:', r.error);
+    topics = C.topicHints(prompts).options;
+  }
+  if (!topics.length) return { text: '', source: 'none' };
+  const text = `Fase concluída. Assuntos tratados: ${topics.join('; ')}. `
+    + 'No resumo, guarde de cada assunto as decisões, os arquivos alterados e o que ficou pendente.';
+  return { text, source, topics };
+}
+
+ipcMain.handle('session-command', async (_e, { sessionId, command, entrypoint }) => {
   if (!SESSION_COMMANDS.has(command) || !/^[0-9a-f-]{36}$/i.test(String(sessionId))) return { ok: false };
-  // /compact <assunto>: o texto orienta o resumo (o que guardar da fase que terminou)
-  const topic = command === '/compact' ? String(text || '').replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+  const ins = command === '/compact' ? await compactInstruction(sessionId) : { text: '', source: 'none' };
+  const topic = ins.text.replace(/\s+/g, ' ').trim().slice(0, 900);
   const line = topic ? `${command} ${topic}` : command;
+  const extra = { line, source: ins.source, topics: ins.topics || [] };
   if (/vscode/i.test(entrypoint || '')) {
     try {
       await shell.openExternal(`vscode://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}`);
       const code = await typeInVsCode(command, topic);
-      if (code === 0) return { ok: true, mode: 'sent', line };
+      if (code === 0) return { ok: true, mode: 'sent', ...extra };
       console.error('send-to-vscode saiu com', code);
     } catch (e) {
       console.error('vscode', e.message);
     }
     clipboard.writeText(line);
-    return { ok: true, mode: 'fallback', line };
+    return { ok: true, mode: 'fallback', ...extra };
   }
   clipboard.writeText(line);
-  return { ok: true, mode: 'clipboard', line };
+  return { ok: true, mode: 'clipboard', ...extra };
 });
 ipcMain.handle('dismiss-session', (_e, sessionId) => {
   // grava direto para poder limpar entradas antigas (o merge da config não apaga chaves)

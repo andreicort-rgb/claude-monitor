@@ -116,20 +116,20 @@
     const how = vs ? 'Foca a sessão no VS Code e envia o comando' : 'Copia o comando para colar na sessão';
     const hot = (s.context?.pct || 0) >= 60 ? ' hot' : '';
     return `<div class="cmd-row">
-      <button class="cmd${hot}" data-cmd="/compact" data-sid="${esc(s.id)}" data-ep="${esc(s.entrypoint || '')}" title="/compact <assunto>: fecha a fase que terminou, resumindo a conversa com foco nesse assunto. ${how}">⇣ /compact</button>
+      <button class="cmd${hot}" data-cmd="/compact" data-sid="${esc(s.id)}" data-ep="${esc(s.entrypoint || '')}" title="/compact: a IA lista os assuntos tratados desde o último /compact e todos vão na instrução do resumo. ${how}">⇣ /compact</button>
       <button class="cmd${hot}" data-cmd="/clear" data-sid="${esc(s.id)}" data-ep="${esc(s.entrypoint || '')}" title="/clear: começa do zero nesta sessão (o histórico some do contexto). ${how}">⟲ /clear</button>
       <span class="cmd-where">${vs ? 'VS Code' : 'copiar'}</span>
     </div>`;
   }
 
   let toastTimer = null;
-  function toast(msg) {
+  function toast(msg, ms = 3500) {
     let el = document.getElementById('toast');
     if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el); }
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 3500);
+    toastTimer = setTimeout(() => el.classList.remove('show'), ms);
   }
 
   function sessionCard(s) {
@@ -297,41 +297,22 @@
   }
 
   // ---------- comandos na sessão ----------
-  function runCommand(sid, command, ep, text) {
-    api.sessionCommand(sid, command, ep, text).then((r) => {
-      const line = r?.line || command;
+  const busy = new Set();
+  function runCommand(sid, command, ep) {
+    if (busy.has(sid)) return;
+    busy.add(sid);
+    if (command === '/compact') toast('Identificando com IA os assuntos desta fase…', 60000);
+    api.sessionCommand(sid, command, ep).then((r) => {
+      busy.delete(sid);
+      const what = r?.topics?.length
+        ? `/compact com ${r.topics.length} assunto(s)${r.source === 'ia' ? '' : ' (pelos prompts; a IA não respondeu)'}: ${r.topics.join('; ')}`
+        : command;
       if (!r?.ok) toast('Não deu para enviar o comando');
-      else if (r.mode === 'sent') toast(`${line} enviado na sessão do VS Code`);
-      else if (r.mode === 'fallback') toast(`O VS Code não veio para a frente: ${line} copiado, cole na sessão`);
-      else toast(`${line} copiado: cole na sessão e aperte Enter`);
-    });
+      else if (r.mode === 'sent') toast(`${what}. Enviado na sessão do VS Code`, 7000);
+      else if (r.mode === 'fallback') toast(`O VS Code não veio para a frente. ${what}. Copiado: cole na sessão`, 8000);
+      else toast(`${what}. Copiado: cole na sessão e aperte Enter`, 8000);
+    }, () => { busy.delete(sid); toast('Não deu para enviar o comando'); });
   }
-
-  // /compact <assunto>: pergunta qual fase terminou antes de compactar
-  let topicFor = null;
-  function openTopic(sid, ep) {
-    const s = state.sessions.find((x) => x.id === sid);
-    topicFor = { sid, ep };
-    $('topicSession').textContent = s ? s.title : '';
-    $('topicInput').value = '';
-    $('topicDlg').classList.remove('hidden');
-    setTimeout(() => $('topicInput').focus(), 30);
-  }
-  function closeTopic() { topicFor = null; $('topicDlg').classList.add('hidden'); }
-  function sendTopic() {
-    if (!topicFor) return;
-    const { sid, ep } = topicFor;
-    const text = $('topicInput').value.trim();
-    closeTopic();
-    runCommand(sid, '/compact', ep, text);
-  }
-  $('topicSend').addEventListener('click', sendTopic);
-  $('topicCancel').addEventListener('click', closeTopic);
-  $('topicDlg').addEventListener('click', (e) => { if (e.target.id === 'topicDlg') closeTopic(); });
-  $('topicInput').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); sendTopic(); }
-    if (e.key === 'Escape') closeTopic();
-  });
 
   // ---------- eventos ----------
   document.addEventListener('click', (e) => {
@@ -344,8 +325,7 @@
     const cmd = e.target.closest('[data-cmd]');
     if (cmd) {
       const { cmd: command, sid, ep } = cmd.dataset;
-      if (command === '/compact') openTopic(sid, ep);
-      else runCommand(sid, command, ep);
+      runCommand(sid, command, ep);
     }
     const c = e.target.closest('[data-close]');
     if (c) {
@@ -429,7 +409,7 @@
       onState: (cb) => listeners.push(cb),
       getState: async () => null,
       setPref: async (p) => { Object.assign(s.config, p); emit(); },
-      sessionCommand: async (id, command, ep, text) => ({ ok: true, mode: /vscode/.test(ep) ? 'sent' : 'clipboard', line: text ? `${command} ${text}` : command }),
+      sessionCommand: async (id, command, ep) => { await new Promise((r) => setTimeout(r, 800)); const topics = command === '/compact' ? ['Ajuste no cálculo de comissão', 'Testes da regra de comissão'] : []; return { ok: true, mode: /vscode/.test(ep) ? 'sent' : 'clipboard', source: 'ia', topics }; },
       dismissSession: async (id) => { s.sessions = s.sessions.filter((x) => x.id !== id); emit(); },
       setAutoApprove: async (id, v) => { if (id) s.sessions.find((x) => x.id === id).autoApprove = v; else s.config.autoApprove = v; emit(); },
       answer: async (id, payload) => {

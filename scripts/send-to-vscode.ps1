@@ -1,6 +1,6 @@
 ﻿<#
   Digita um comando (/compact ou /clear) na caixa do Claude no VS Code e aperta Enter.
-  -TextB64: texto opcional depois do /compact (o assunto da fase), em Base64 UTF-8
+  -TextB64: texto opcional depois do /compact (os assuntos da fase), em Base64 UTF-8
   para não se perder entre aspas e acentos na linha de comando.
   O monitor abre antes o link da sessão, que foca a caixa de texto dela.
   Trava: só digita se a janela da frente for o VS Code. Caso contrário sai com código 2
@@ -33,7 +33,7 @@ $Line = $Command
 if ($TextB64 -and $Command -eq '/compact') {
   $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($TextB64))
   $text = ($text -replace '\s+', ' ').Trim()
-  if ($text.Length -gt 300) { $text = $text.Substring(0, 300) }
+  if ($text.Length -gt 900) { $text = $text.Substring(0, 900) }
   if ($text) { $Line = "$Command $text" }
 }
 # SendKeys trata + ^ % ~ ( ) { } [ ] como teclas especiais: vão entre chaves
