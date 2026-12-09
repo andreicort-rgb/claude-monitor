@@ -301,32 +301,37 @@ const SCRIPTS_DIR = app.isPackaged
   ? path.join(process.resourcesPath, 'app.asar.unpacked', 'scripts')
   : path.join(__dirname, 'scripts');
 
-function typeInVsCode(command) {
+function typeInVsCode(command, text) {
   return new Promise((resolve) => {
     const { execFile } = require('child_process');
-    execFile('powershell.exe', [
+    const args = [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
       '-File', path.join(SCRIPTS_DIR, 'send-to-vscode.ps1'), '-Command', command,
-    ], { windowsHide: true, timeout: 15000 }, (err) => resolve(err ? (err.code ?? 1) : 0));
+    ];
+    if (text) args.push('-TextB64', Buffer.from(text, 'utf8').toString('base64'));
+    execFile('powershell.exe', args, { windowsHide: true, timeout: 15000 }, (err) => resolve(err ? (err.code ?? 1) : 0));
   });
 }
 
-ipcMain.handle('session-command', async (_e, { sessionId, command, entrypoint }) => {
+ipcMain.handle('session-command', async (_e, { sessionId, command, entrypoint, text }) => {
   if (!SESSION_COMMANDS.has(command) || !/^[0-9a-f-]{36}$/i.test(String(sessionId))) return { ok: false };
+  // /compact <assunto>: o texto orienta o resumo (o que guardar da fase que terminou)
+  const topic = command === '/compact' ? String(text || '').replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+  const line = topic ? `${command} ${topic}` : command;
   if (/vscode/i.test(entrypoint || '')) {
     try {
       await shell.openExternal(`vscode://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}`);
-      const code = await typeInVsCode(command);
-      if (code === 0) return { ok: true, mode: 'sent' };
+      const code = await typeInVsCode(command, topic);
+      if (code === 0) return { ok: true, mode: 'sent', line };
       console.error('send-to-vscode saiu com', code);
     } catch (e) {
       console.error('vscode', e.message);
     }
-    clipboard.writeText(command);
-    return { ok: true, mode: 'fallback' };
+    clipboard.writeText(line);
+    return { ok: true, mode: 'fallback', line };
   }
-  clipboard.writeText(command);
-  return { ok: true, mode: 'clipboard' };
+  clipboard.writeText(line);
+  return { ok: true, mode: 'clipboard', line };
 });
 ipcMain.handle('dismiss-session', (_e, sessionId) => {
   // grava direto para poder limpar entradas antigas (o merge da config não apaga chaves)

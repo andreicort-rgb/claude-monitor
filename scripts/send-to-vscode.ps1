@@ -1,11 +1,14 @@
 ﻿<#
   Digita um comando (/compact ou /clear) na caixa do Claude no VS Code e aperta Enter.
+  -TextB64: texto opcional depois do /compact (o assunto da fase), em Base64 UTF-8
+  para não se perder entre aspas e acentos na linha de comando.
   O monitor abre antes o link da sessão, que foca a caixa de texto dela.
   Trava: só digita se a janela da frente for o VS Code. Caso contrário sai com código 2
   e o monitor copia o comando para a área de transferência.
 #>
 param(
   [Parameter(Mandatory = $true)][ValidateSet('/compact', '/clear')][string]$Command,
+  [string]$TextB64 = '',
   [int]$SettleMs = 900,
   [switch]$DryRun   # só informa a janela da frente, sem digitar
 )
@@ -26,6 +29,18 @@ function Get-ForegroundProcess {
   (Get-Process -Id $fgPid -ErrorAction SilentlyContinue).ProcessName
 }
 
+$Line = $Command
+if ($TextB64 -and $Command -eq '/compact') {
+  $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($TextB64))
+  $text = ($text -replace '\s+', ' ').Trim()
+  if ($text.Length -gt 300) { $text = $text.Substring(0, 300) }
+  if ($text) { $Line = "$Command $text" }
+}
+# SendKeys trata + ^ % ~ ( ) { } [ ] como teclas especiais: vão entre chaves
+$Keys = [regex]::Replace($Line, '[+^%~(){}\[\]]', { param($m) '{' + $m.Value + '}' })
+
+Add-Type -AssemblyName System.Windows.Forms
+
 # espera o VS Code vir para a frente (até 5 s)
 $deadline = (Get-Date).AddSeconds(5)
 do {
@@ -38,10 +53,9 @@ if ($name -ne 'Code') { if ($DryRun) { Write-Output "ensaio: janela da frente = 
 Start-Sleep -Milliseconds $SettleMs
 if ((Get-ForegroundProcess) -ne 'Code') { exit 2 }
 
-if ($DryRun) { Write-Output "ensaio: digitaria $Command no VS Code"; exit 0 }
-$ws = New-Object -ComObject WScript.Shell
-$ws.SendKeys($Command)
+if ($DryRun) { Write-Output "ensaio: digitaria [$Keys] no VS Code"; exit 0 }
+[System.Windows.Forms.SendKeys]::SendWait($Keys)   # SendWait aceita acentos
 Start-Sleep -Milliseconds 300   # menu de comandos do Claude aparece
 if ((Get-ForegroundProcess) -ne 'Code') { exit 3 }
-$ws.SendKeys('{ENTER}')
+[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
 exit 0

@@ -71,6 +71,23 @@
     </div>
   </div>
 
+  <!-- /compact com o assunto da fase -->
+  <div id="topicDlg" class="modal hidden">
+    <div class="modal-card topic-card">
+      <div class="modal-head">
+        <span class="chip">/compact</span>
+        <span id="topicSession" class="modal-session"></span>
+      </div>
+      <div class="q-text">Qual assunto terminou?</div>
+      <input id="topicInput" class="other" maxlength="300" placeholder="ex.: assunto 1 (cálculo de férias)">
+      <div class="topic-hint">O Claude resume a conversa com foco nesse assunto (decisões, arquivos, pendências) e libera o contexto para o próximo. Vazio = resumo geral.</div>
+      <div class="modal-actions">
+        <button class="btn primary" id="topicSend">Compactar</button>
+        <button class="btn ghost" id="topicCancel">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
   <script src="app.js"></script>
 </body>
 </html>

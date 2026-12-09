@@ -1,6 +1,6 @@
 {
   "name": "claude-monitor",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Painel lateral discreto de consumo de tokens e sessões do Claude Code",
   "main": "main.js",
   "private": true,
