@@ -113,7 +113,7 @@
   // Botões /compact e /clear (no VS Code abrem a sessão com o comando digitado; nos outros, copiam)
   function cmdButtons(s) {
     const vs = /vscode/i.test(s.entrypoint || '');
-    const how = vs ? 'Abre a sessão no VS Code com o comando digitado (aperte Enter)' : 'Copia o comando para colar na sessão';
+    const how = vs ? 'Foca a sessão no VS Code e envia o comando' : 'Copia o comando para colar na sessão';
     const hot = (s.context?.pct || 0) >= 60 ? ' hot' : '';
     return `<div class="cmd-row">
       <button class="cmd${hot}" data-cmd="/compact" data-sid="${esc(s.id)}" data-ep="${esc(s.entrypoint || '')}" title="/compact: resume a conversa e libera contexto, mantendo o fio da tarefa. ${how}">⇣ /compact</button>
@@ -309,7 +309,8 @@
       const { cmd: command, sid, ep } = cmd.dataset;
       api.sessionCommand(sid, command, ep).then((r) => {
         if (!r?.ok) toast('Não deu para enviar o comando');
-        else if (r.mode === 'vscode') toast(`Abrindo no VS Code com ${command} digitado: aperte Enter lá`);
+        else if (r.mode === 'sent') toast(`${command} enviado na sessão do VS Code`);
+        else if (r.mode === 'fallback') toast(`O VS Code não veio para a frente: ${command} copiado, cole na sessão`);
         else toast(`${command} copiado: cole na sessão e aperte Enter`);
       });
     }
@@ -395,7 +396,7 @@
       onState: (cb) => listeners.push(cb),
       getState: async () => null,
       setPref: async (p) => { Object.assign(s.config, p); emit(); },
-      sessionCommand: async (id, command, ep) => ({ ok: true, mode: /vscode/.test(ep) ? 'vscode' : 'clipboard' }),
+      sessionCommand: async (id, command, ep) => ({ ok: true, mode: /vscode/.test(ep) ? 'sent' : 'clipboard' }),
       dismissSession: async (id) => { s.sessions = s.sessions.filter((x) => x.id !== id); emit(); },
       setAutoApprove: async (id, v) => { if (id) s.sessions.find((x) => x.id === id).autoApprove = v; else s.config.autoApprove = v; emit(); },
       answer: async (id, payload) => {

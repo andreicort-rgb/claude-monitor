@@ -286,19 +286,37 @@ ipcMain.handle('set-auto-approve', (_e, { sessionId, value }) => {
   return true;
 });
 // /compact e /clear: não há API para executar um comando numa sessão aberta.
-// No VS Code, o link da extensão abre a sessão com o comando já digitado (falta só o Enter).
-// Nos outros clientes, o comando vai para a área de transferência.
+// No VS Code: o link da extensão foca a caixa do Claude daquela sessão e um script
+// digita o comando e aperta Enter, só se o VS Code estiver na frente.
+// Nos outros clientes (ou se a trava falhar), o comando vai para a área de transferência.
 const SESSION_COMMANDS = new Set(['/compact', '/clear']);
+const SCRIPTS_DIR = app.isPackaged
+  ? path.join(process.resourcesPath, 'app.asar.unpacked', 'scripts')
+  : path.join(__dirname, 'scripts');
+
+function typeInVsCode(command) {
+  return new Promise((resolve) => {
+    const { execFile } = require('child_process');
+    execFile('powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', path.join(SCRIPTS_DIR, 'send-to-vscode.ps1'), '-Command', command,
+    ], { windowsHide: true, timeout: 15000 }, (err) => resolve(err ? (err.code ?? 1) : 0));
+  });
+}
+
 ipcMain.handle('session-command', async (_e, { sessionId, command, entrypoint }) => {
   if (!SESSION_COMMANDS.has(command) || !/^[0-9a-f-]{36}$/i.test(String(sessionId))) return { ok: false };
   if (/vscode/i.test(entrypoint || '')) {
-    const url = `vscode://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}&prompt=${encodeURIComponent(command)}`;
     try {
-      await shell.openExternal(url);
-      return { ok: true, mode: 'vscode' };
+      await shell.openExternal(`vscode://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}`);
+      const code = await typeInVsCode(command);
+      if (code === 0) return { ok: true, mode: 'sent' };
+      console.error('send-to-vscode saiu com', code);
     } catch (e) {
-      console.error('vscode link', e.message);
+      console.error('vscode', e.message);
     }
+    clipboard.writeText(command);
+    return { ok: true, mode: 'fallback' };
   }
   clipboard.writeText(command);
   return { ok: true, mode: 'clipboard' };
