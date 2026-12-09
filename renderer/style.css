@@ -218,3 +218,10 @@ pre.tool-input {
 .mini-dot.eff-high, .mini-dot.eff-ultra { outline: 2px solid #ffd23f; outline-offset: 2px; }
 .mini-dot.eff-ultra { animation: effBlink .7s steps(2) infinite; }
 .mini-dot.eff-high { animation: effBlink 1.6s ease-in-out infinite; }
+
+/* Fechar card */
+.card-close {
+  border: 0; background: transparent; color: var(--faint); cursor: pointer;
+  width: 18px; height: 18px; border-radius: 5px; font-size: 15px; line-height: 16px; padding: 0; flex: none;
+}
+.card-close:hover { background: rgba(255,255,255,.1); color: var(--text); }

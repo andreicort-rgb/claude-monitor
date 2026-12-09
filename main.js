@@ -248,6 +248,19 @@ ipcMain.handle('set-auto-approve', (_e, { sessionId, value }) => {
   tick();
   return true;
 });
+ipcMain.handle('dismiss-session', (_e, sessionId) => {
+  // grava direto para poder limpar entradas antigas (o merge da config não apaga chaves)
+  const raw = S.readJSON(S.FILES.config, {});
+  const keep = {};
+  const week = Date.now() - 7 * 86400000;
+  for (const [k, v] of Object.entries(raw.dismissedSessions || {})) if (v > week) keep[k] = v;
+  keep[sessionId] = Date.now();
+  raw.dismissedSessions = keep;
+  S.writeJSON(S.FILES.config, raw);
+  cfg = S.loadConfig();
+  tick();
+  return true;
+});
 ipcMain.handle('answer', (_e, { id, payload }) => {
   C.answer(id, payload);
   setTimeout(tick, 400);

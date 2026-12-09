@@ -127,6 +127,7 @@
         <span class="title" title="${esc(tip)}">${esc(s.title)}</span>
         ${flagHtml}
         <span class="status ${s.status}"><span class="dot"></span>${STATUS[s.status] || s.status}</span>
+        <button class="card-close" data-close="${esc(s.id)}" title="Fechar este card (volta se a sessão receber um pedido novo)">×</button>
       </div>
       <div class="chips">${chips}</div>
       <div class="activity" title="${esc(s.activity)}"><b>Agora:</b> ${esc(s.activity)}</div>
@@ -279,6 +280,11 @@
       if (p) { dismissed.delete(p.id); modalId = null; renderModal(); }
     }
     if (e.target.id === 'refresh') api.refreshUsage();
+    const c = e.target.closest('[data-close]');
+    if (c) {
+      c.closest('.card')?.remove(); // some na hora; o próximo estado já vem sem ela
+      api.dismissSession(c.dataset.close);
+    }
   });
   document.addEventListener('change', (e) => {
     if (e.target.dataset.auto) api.setAutoApprove(e.target.dataset.auto, e.target.checked);
@@ -344,6 +350,7 @@
       onState: (cb) => listeners.push(cb),
       getState: async () => null,
       setPref: async (p) => { Object.assign(s.config, p); emit(); },
+      dismissSession: async (id) => { s.sessions = s.sessions.filter((x) => x.id !== id); emit(); },
       setAutoApprove: async (id, v) => { if (id) s.sessions.find((x) => x.id === id).autoApprove = v; else s.config.autoApprove = v; emit(); },
       answer: async (id, payload) => {
         console.log('resposta', id, payload);

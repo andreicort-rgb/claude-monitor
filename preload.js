@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('monitor', {
   getState: () => ipcRenderer.invoke('get-state'),
   setPref: (patch) => ipcRenderer.invoke('set-pref', patch),
   setAutoApprove: (sessionId, value) => ipcRenderer.invoke('set-auto-approve', { sessionId, value }),
+  dismissSession: (sessionId) => ipcRenderer.invoke('dismiss-session', sessionId),
   answer: (id, payload) => ipcRenderer.invoke('answer', { id, payload }),
   release: (id) => ipcRenderer.invoke('release', { id }),
   refreshUsage: () => ipcRenderer.invoke('refresh-usage'),
