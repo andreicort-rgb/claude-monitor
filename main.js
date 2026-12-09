@@ -216,10 +216,44 @@ function checkAlerts(state) {
   if (!state.pending.length && !cfg.alwaysOnTop && win?.isAlwaysOnTop()) { win.setAlwaysOnTop(false); win.flashFrame(false); }
 }
 
+// Atualização por evento: hooks (pasta de estado) e transcripts (.jsonl) avisam na hora;
+// o ciclo de POLL_MS fica só como garantia (processos fechados, contagem dos modais).
+let ticking = false;
+let tickAgain = false;
+let tickTimer = null;
+
+let lastTickAt = 0;
+let lastBeat = 0;
+const MIN_TICK_MS = 250;
+
+function scheduleTick(delay = 60) {
+  if (tickTimer) return;
+  const wait = Math.max(delay, MIN_TICK_MS - (Date.now() - lastTickAt));
+  tickTimer = setTimeout(() => { tickTimer = null; tick(); }, wait);
+}
+
+function startWatchers() {
+  const watch = (dir, opts, filter) => {
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const w = fs.watch(dir, opts, (_ev, file) => { if (!file || filter(String(file))) scheduleTick(); });
+      w.on('error', () => {});
+    } catch (e) {
+      console.error('watch', dir, e.message);
+    }
+  };
+  // sessions/, pending/, answers/, ratelimits.json; ignora o que o próprio monitor grava
+  watch(S.STATE_DIR, { recursive: true }, (f) => !/heartbeat|usage-cache|config.json|.tmp$/.test(f));
+  watch(S.FILES.projects, { recursive: true }, (f) => f.endsWith('.jsonl'));
+}
+
 async function tick() {
+  if (ticking) { tickAgain = true; return; }
+  ticking = true;
   try {
+    lastTickAt = Date.now();
     S.ensureDirs();
-    fs.writeFileSync(S.FILES.heartbeat, String(Date.now()));
+    if (lastTickAt - lastBeat > 3000) { fs.writeFileSync(S.FILES.heartbeat, String(lastTickAt)); lastBeat = lastTickAt; }
     cfg = S.loadConfig();
     const state = await C.collect();
     lastState = state;
@@ -232,6 +266,9 @@ async function tick() {
     }
   } catch (e) {
     console.error('tick', e);
+  } finally {
+    ticking = false;
+    if (tickAgain) { tickAgain = false; scheduleTick(0); }
   }
 }
 
@@ -288,6 +325,7 @@ app.whenReady().then(() => {
   screen.on('display-metrics-changed', applyWindowPrefs);
   tick();
   setInterval(tick, POLL_MS);
+  startWatchers();
   firstRun();
 });
 

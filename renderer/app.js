@@ -4,7 +4,8 @@
   const api = window.monitor || createMock();
 
   let state = null;
-  let modalId = null;          // pedido aberto no modal
+  let modalId = null;
+  let lastSig = '';          // pedido aberto no modal
   const dismissed = new Set(); // pedidos que o usuário fechou ("responder no Claude")
 
   // ---------- utilitários ----------
@@ -301,9 +302,21 @@
     // pedidos que sumiram (respondidos no Claude ou expirados) saem da lista de dispensados
     const ids = new Set(s.pending.map((p) => p.id));
     for (const id of [...dismissed]) if (!ids.has(id)) dismissed.delete(id);
+    // só redesenha se algo visível mudou (as idades "x s atrás" andam pelo ciclo de 2 s)
+    const sig = JSON.stringify([s.sessions, s.pending, s.limits, s.config, Math.floor(s.now / 2000)]);
     state = s;
+    if (sig === lastSig) return;
+    lastSig = sig;
+    if (pointerDown) { renderLater = true; return; } // não troca o card no meio de um clique
     render();
   });
+  let pointerDown = false;
+  let renderLater = false;
+  document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+  document.addEventListener('pointerup', () => {
+    pointerDown = false;
+    if (renderLater) { renderLater = false; setTimeout(render, 0); }
+  }, true);
   api.onPrefs?.((p) => { if (state) { state.config = { ...state.config, ...p }; render(); } });
   api.getState().then((s) => { if (s && !state) { state = s; render(); } });
   setInterval(() => { const p = nextPending(); if (p) updateTimer(p); }, 1000);

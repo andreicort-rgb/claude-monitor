@@ -66,6 +66,9 @@ Depois de instalar os hooks, abra uma sessão nova do Claude Code para eles vale
 | % de 5 h e semana | statusline do Claude Code (CLI) ou, no app desktop, o endpoint de uso que o `/usage` consulta, com o token local de `~/.claude/.credentials.json` (só leitura, a cada 3 min; desligue com `"usageApi": false`) |
 | Status, atividade, perguntas, aprovações | hooks em `hooks/monitor-hook.js` |
 | Tokens, contexto, versão, modelo, título | transcripts em `~/.claude/projects/*/*.jsonl` |
+| Status e "Agora:" em tempo real | o sinal mais recente entre o hook e o transcript (ferramenta chamada, resultado, fim da resposta) |
+
+O painel é avisado na hora em que um hook ou transcript muda (sem esperar ciclo), com no máximo 4 atualizações por segundo.
 
 O estado fica em `~/.claude-monitor/` (`config.json`, `sessions/`, `pending/`, `answers/`).
 
