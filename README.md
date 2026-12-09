@@ -2,6 +2,8 @@
 
 Painel lateral discreto (Electron) para acompanhar o consumo do Claude Code.
 
+**Download:** [instalador para Windows (.exe)](https://github.com/andreicort-rgb/claude-monitor/releases/latest). Precisa do Node.js 18+ instalado, porque os hooks rodam com ele.
+
 - **Gauges de 5 h e da semana** em %, de verde a vermelho, com hora (e dia) do reset.
 - **Sessões abertas**, cada uma com:
   - status: **Trabalhando**, **Pronto** (terminou o que você pediu), **Precisa de você** (pergunta ou aprovação), **Ociosa**, **Parada?** (sem sinal há 15 min) e **Erro**;
