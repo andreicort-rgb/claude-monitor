@@ -25,4 +25,5 @@ contextBridge.exposeInMainWorld('monitor', {
   openPath: (p) => ipcRenderer.invoke('open-path', p),
   hide: () => ipcRenderer.invoke('hide'),
   setMiniHeight: (h) => ipcRenderer.invoke('mini-height', h),
+  setTopHeight: (h) => ipcRenderer.invoke('top-height', h),
 });

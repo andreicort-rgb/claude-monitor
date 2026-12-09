@@ -258,7 +258,7 @@ body.top:not(.collapsed) #full {
 body.top .head { grid-column: 1; grid-row: 1; }
 body.top .gauges { grid-column: 1; grid-row: 2; }
 body.top .source { grid-column: 1; grid-row: 3; }
-body.top .hint { grid-column: 1; grid-row: 4; }
+body.top .hint { grid-column: 1; grid-row: 4; align-self: start; }
 body.top .section-title { grid-column: 2; grid-row: 1; }
 body.top .sessions {
   grid-column: 2; grid-row: 2 / span 3; flex-direction: row; align-items: flex-start;

@@ -32,6 +32,7 @@ app.on('second-instance', () => showWindow());
 let miniHeight = 300;
 let miniWidthTop = 260;   // posição Topo: o mini é uma faixa horizontal
 let miniHeightTop = 72;
+let topHeight = 0;        // altura do conteúdo do painel na posição Topo, medida pela interface
 
 // Auto-ocultar: a janela descansa no modo mini e "espia" (abre o painel) com o mouse em cima.
 // Só vale grudado nas bordas.
@@ -58,7 +59,8 @@ function miniSize(wa) {
 function fullSize(wa) {
   if (isTop()) {
     const n = Math.max(1, lastState?.sessions?.length || 1);
-    return { width: Math.min(wa.width - 40, TOP_SIDE + 22 + n * (TOP_CARD + 8)), height: Math.min(Math.round(wa.height * 0.5), 390) };
+    const h = topHeight ? Math.min(Math.max(topHeight, 140), Math.round(wa.height * 0.7)) : Math.min(Math.round(wa.height * 0.5), 390);
+    return { width: Math.min(wa.width - 40, TOP_SIDE + 22 + n * (TOP_CARD + 8)), height: h };
   }
   return { width: WIDTH, height: cfg.snapEdges ? wa.height : Math.round(wa.height * FREE_HEIGHT) };
 }
@@ -490,7 +492,7 @@ async function tick() {
     if (isTop() && win && !win.isDestroyed() && !effCollapsed() && !animTimer) {
       const b = bounds();
       const cur = win.getBounds();
-      if (b.width !== cur.width || b.x !== cur.x) placeWindow(b);
+      if (b.width !== cur.width || b.x !== cur.x || b.height !== cur.height) placeWindow(b);
     }
     checkAlerts(state);
     if (tray) {
@@ -701,6 +703,14 @@ ipcMain.handle('release', (_e, { id }) => { C.cancelPending(id); setTimeout(tick
 ipcMain.handle('refresh-usage', async () => { await C.refreshUsageApi(S.loadConfig(), true); await tick(); return true; });
 ipcMain.handle('open-path', (_e, p) => { if (p && fs.existsSync(p)) shell.openPath(p); return true; });
 ipcMain.handle('hide', () => { win.hide(); return true; });
+ipcMain.handle('top-height', (_e, h) => {
+  h = Math.round(Number(h) || 0);
+  if (h > 0 && Math.abs(h - topHeight) > 2) {
+    topHeight = h;
+    if (isTop() && !effCollapsed() && win && !animTimer) placeWindow(bounds());
+  }
+  return true;
+});
 ipcMain.handle('mini-height', (_e, sz) => {
   const w = Math.round(Number(sz?.w) || 0);
   const h = Math.round(Number(sz?.h ?? sz) || 0);

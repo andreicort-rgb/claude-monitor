@@ -222,6 +222,16 @@
 
     renderUpdate(state.update);
     renderModal();
+    // Topo: a janela fica com a altura do conteúdo (card mais alto ou coluna dos medidores)
+    if (config.side === 'top' && !config.collapsed) requestAnimationFrame(() => {
+      const top = $('panel').getBoundingClientRect().top;
+      const cards = [...document.querySelectorAll('#sessions .card, #sessions .empty')];
+      const tallest = Math.max(0, ...cards.map((c) => c.scrollHeight + 2));
+      const right = $('sessions').getBoundingClientRect().top - top + tallest + 14;
+      const leftEl = $('hint').textContent ? $('hint') : $('source');
+      const left = leftEl.getBoundingClientRect().bottom - top + 10;
+      api.setTopHeight?.(Math.ceil(Math.max(left, right)));
+    });
     if (config.collapsed) requestAnimationFrame(() => {
       const r = $('panel').getBoundingClientRect();
       api.setMiniHeight?.({ w: Math.ceil(r.width), h: Math.ceil(r.height), top: config.side === 'top' });
