@@ -7,6 +7,7 @@ const S = require('./lib/shared');
 const C = require('./lib/collector');
 const { identifyTopics } = require('./lib/topics');
 const H = require('./lib/hooks-installer');
+const U = require('./lib/updater');
 
 // No app instalado os hooks ficam fora do .asar (o Node do sistema precisa lê-los)
 const HOOKS_DIR = app.isPackaged
@@ -27,25 +28,151 @@ const alertCooldown = new Map();
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', () => showWindow());
 
-// Altura do modo compacto, medida pela interface (só o conteúdo, centralizado na lateral)
+// Tamanho do modo mini, medido pela interface (só o conteúdo)
 let miniHeight = 300;
+let miniWidthTop = 260;   // posição Topo: o mini é uma faixa horizontal
+let miniHeightTop = 72;
 
-function bounds() {
-  const wa = screen.getPrimaryDisplay().workArea;
-  const width = cfg.collapsed ? WIDTH_COLLAPSED : WIDTH;
-  const x = cfg.side === 'left' ? wa.x : wa.x + wa.width - width;
-  if (cfg.collapsed) {
-    const height = Math.max(120, Math.min(miniHeight, wa.height));
-    return { x, y: Math.round(wa.y + (wa.height - height) / 2), width, height };
+// Auto-ocultar: a janela descansa no modo mini e "espia" (abre o painel) com o mouse em cima.
+// Só vale grudado nas bordas.
+let peeking = false;
+function autoHideOn() { return !!cfg.autoHide && !!cfg.snapEdges; }
+function effCollapsed() { return autoHideOn() ? !peeking : !!cfg.collapsed; }
+function isTop() { return cfg.side === 'top'; }
+
+const FREE_HEIGHT = 0.72; // altura do painel solto, em fração da área de trabalho
+const TOP_CARD = 300;     // largura de cada card na posição Topo
+const TOP_SIDE = 270;     // coluna dos medidores na posição Topo
+
+function clampTo(wa, b) {
+  b.x = Math.round(Math.min(Math.max(b.x, wa.x), wa.x + wa.width - b.width));
+  b.y = Math.round(Math.min(Math.max(b.y, wa.y), wa.y + wa.height - b.height));
+  return b;
+}
+function workAreaAt(p) { return (p ? screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }) : screen.getPrimaryDisplay()).workArea; }
+
+function miniSize(wa) {
+  if (isTop()) return { width: Math.min(Math.max(miniWidthTop, 120), wa.width), height: Math.min(Math.max(miniHeightTop, 40), 200) };
+  return { width: WIDTH_COLLAPSED, height: Math.max(120, Math.min(miniHeight, wa.height)) };
+}
+function fullSize(wa) {
+  if (isTop()) {
+    const n = Math.max(1, lastState?.sessions?.length || 1);
+    return { width: Math.min(wa.width - 40, TOP_SIDE + 22 + n * (TOP_CARD + 8)), height: Math.min(Math.round(wa.height * 0.5), 390) };
   }
-  return { x, y: wa.y, width, height: wa.height };
+  return { width: WIDTH, height: cfg.snapEdges ? wa.height : Math.round(wa.height * FREE_HEIGHT) };
+}
+
+// mini grudado: na lateral, centralizado na vertical; no topo, centralizado na horizontal
+function snappedMini() {
+  const wa = screen.getPrimaryDisplay().workArea;
+  const { width, height } = miniSize(wa);
+  if (isTop()) return { x: Math.round(wa.x + (wa.width - width) / 2), y: wa.y, width, height };
+  const x = cfg.side === 'left' ? wa.x : wa.x + wa.width - width;
+  return { x, y: Math.round(wa.y + (wa.height - height) / 2), width, height };
+}
+function miniBounds() {
+  if (cfg.snapEdges || !cfg.miniPos) return snappedMini();
+  const wa = workAreaAt(cfg.miniPos);
+  return clampTo(wa, { x: cfg.miniPos.x, y: cfg.miniPos.y, ...miniSize(wa) });
+}
+function fullBounds() {
+  if (cfg.snapEdges) {
+    const wa = screen.getPrimaryDisplay().workArea;
+    const { width, height } = fullSize(wa);
+    if (isTop()) return { x: Math.round(wa.x + (wa.width - width) / 2), y: wa.y, width, height };
+    return { x: cfg.side === 'left' ? wa.x : wa.x + wa.width - width, y: wa.y, width, height };
+  }
+  if (!cfg.pos) {
+    // abre a partir do mini, para o lado de dentro da tela
+    const m = miniBounds();
+    const wa = workAreaAt({ x: m.x + m.width / 2, y: m.y + m.height / 2 });
+    const { width, height } = fullSize(wa);
+    if (isTop()) return clampTo(wa, { x: m.x + m.width / 2 - width / 2, y: m.y, width, height });
+    const right = m.x + m.width / 2 > wa.x + wa.width / 2;
+    return clampTo(wa, { x: right ? m.x + m.width - width : m.x, y: m.y + m.height / 2 - height / 2, width, height });
+  }
+  const wa = workAreaAt(cfg.pos);
+  return clampTo(wa, { x: cfg.pos.x, y: cfg.pos.y, ...fullSize(wa) });
+}
+function bounds() { return effCollapsed() ? miniBounds() : fullBounds(); }
+
+// setBounds do próprio monitor não conta como "o usuário arrastou"
+let ownMoveUntil = 0;
+function placeWindow(b) {
+  ownMoveUntil = Date.now() + 500;
+  win.setBounds(b);
+}
+
+let animTimer = null;
+function animateTo(target, ms, done) {
+  clearInterval(animTimer);
+  const from = win.getBounds();
+  const t0 = Date.now();
+  animTimer = setInterval(() => {
+    if (!win || win.isDestroyed()) { clearInterval(animTimer); animTimer = null; return; }
+    const k = Math.min(1, (Date.now() - t0) / ms);
+    const e = 1 - Math.pow(1 - k, 3);
+    const lerp = (a, b) => Math.round(a + (b - a) * e);
+    placeWindow({ x: lerp(from.x, target.x), y: lerp(from.y, target.y), width: lerp(from.width, target.width), height: lerp(from.height, target.height) });
+    if (k >= 1) { clearInterval(animTimer); animTimer = null; done?.(); }
+  }, 10);
+}
+
+function sendPrefs() {
+  win.webContents.send('prefs', {
+    alwaysOnTop: cfg.alwaysOnTop, side: cfg.side, collapsed: effCollapsed(),
+    autoHide: autoHideOn(), snapEdges: cfg.snapEdges,
+  });
 }
 
 function applyWindowPrefs() {
   if (!win) return;
-  win.setBounds(bounds());
+  clearInterval(animTimer); animTimer = null;
+  win.setMovable(!cfg.snapEdges);
+  placeWindow(bounds());
   win.setAlwaysOnTop(!!cfg.alwaysOnTop, 'floating');
-  win.webContents.send('prefs', { alwaysOnTop: cfg.alwaysOnTop, side: cfg.side, collapsed: cfg.collapsed });
+  sendPrefs();
+  setupAutoHide();
+}
+
+// Painel grudado desliza para fora da borda (lateral ou topo)
+function offEdge(b) {
+  if (isTop()) return { ...b, y: b.y - (b.height - miniSize(screen.getPrimaryDisplay().workArea).height) };
+  const d = b.width - WIDTH_COLLAPSED;
+  return { ...b, x: cfg.side === 'left' ? b.x - d : b.x + d };
+}
+function peek(open) {
+  if (!win || peeking === open) return;
+  peeking = open;
+  if (open) {
+    const target = fullBounds();
+    sendPrefs();
+    placeWindow(offEdge(target));
+    animateTo(target, 110);
+  } else {
+    animateTo(offEdge(fullBounds()), 90, () => { if (!peeking) { placeWindow(miniBounds()); sendPrefs(); } });
+  }
+}
+
+// Mouse em cima abre; fora por um instante fecha (pedido pendente segura aberto)
+let hoverTimer = null;
+let insideSince = 0;
+let outsideSince = 0;
+function setupAutoHide() {
+  clearInterval(hoverTimer); hoverTimer = null;
+  if (!autoHideOn()) { peeking = false; return; }
+  hoverTimer = setInterval(() => {
+    if (!win || win.isDestroyed() || !win.isVisible() || animTimer) return;
+    const p = screen.getCursorScreenPoint();
+    const b = win.getBounds();
+    const inside = p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
+    const now = Date.now();
+    if (inside) { outsideSince = 0; insideSince = insideSince || now; } else { insideSince = 0; outsideSince = outsideSince || now; }
+    if (!peeking && inside && now - insideSince >= 60) peek(true);
+    const hold = (lastState?.pending?.length || 0) > 0;
+    if (peeking && !inside && !hold && now - outsideSince >= 300) peek(false);
+  }, 40);
 }
 
 function createWindow() {
@@ -54,7 +181,7 @@ function createWindow() {
     frame: false,
     transparent: true,
     resizable: false,
-    movable: false,
+    movable: !cfg.snapEdges,
     minimizable: true,
     maximizable: false,
     skipTaskbar: true,
@@ -67,12 +194,52 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      autoplayPolicy: 'no-user-gesture-required',
     },
   });
   win.setAlwaysOnTop(!!cfg.alwaysOnTop, 'floating');
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => { win.showInactive(); applyWindowPrefs(); });
   win.on('close', (e) => { if (!app.isQuitting) { e.preventDefault(); win.hide(); } });
+  // Solto: guarda onde o usuário largou (mini e painel têm posições próprias)
+  win.on('moved', () => {
+    if (cfg.snapEdges || Date.now() < ownMoveUntil || animTimer) return;
+    const b = win.getBounds();
+    if (effCollapsed()) cfg = S.saveConfig({ miniPos: { x: b.x, y: b.y } });
+    else if (!cfg.autoHide) cfg = S.saveConfig({ pos: { x: b.x, y: b.y } });
+  });
+}
+
+// Configurações: janela própria (abre pela engrenagem do painel e pela bandeja)
+let settingsWin = null;
+function openSettings() {
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    if (settingsWin.isMinimized()) settingsWin.restore();
+    settingsWin.show();
+    settingsWin.focus();
+    return;
+  }
+  settingsWin = new BrowserWindow({
+    width: 540, height: 760, minWidth: 440, minHeight: 480,
+    title: 'Claude Monitor · Configurações',
+    icon: path.join(__dirname, 'assets', 'icon.ico'),
+    backgroundColor: '#17181c',
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      autoplayPolicy: 'no-user-gesture-required',
+    },
+  });
+  settingsWin.setMenu(null);
+  settingsWin.loadFile(path.join(__dirname, 'renderer', 'settings.html'));
+  settingsWin.once('ready-to-show', () => settingsWin.show());
+  settingsWin.on('closed', () => { settingsWin = null; });
+}
+function notifySettings() {
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('settings-changed');
 }
 
 function showWindow() {
@@ -111,6 +278,7 @@ function setStartup(on) {
     console.error('startup', e);
   }
   if (tray) tray.setContextMenu(buildTrayMenu());
+  notifySettings();
 }
 
 async function installHooks(ask = true) {
@@ -130,6 +298,7 @@ async function installHooks(ask = true) {
     dialog.showMessageBox({ type: 'error', title: 'Claude Monitor', message: 'Não deu para instalar os hooks', detail: e.message });
   }
   if (tray) tray.setContextMenu(buildTrayMenu());
+  notifySettings();
 }
 
 async function uninstallHooks() {
@@ -141,6 +310,7 @@ async function uninstallHooks() {
   const log = H.uninstall();
   dialog.showMessageBox({ type: 'info', title: 'Claude Monitor', message: 'Hooks removidos', detail: log.join('\n') });
   if (tray) tray.setContextMenu(buildTrayMenu());
+  notifySettings();
 }
 
 function hooksMenuItem() {
@@ -162,18 +332,36 @@ function makeTrayIcon() {
   return nativeImage.createFromBuffer(makePng(32), { scaleFactor: 2 });
 }
 
+function updateMenuItem() {
+  const u = U.state();
+  if (u.status === 'ready') return { label: `Atualizar para ${u.version} e reiniciar`, click: () => U.install() };
+  if (u.status === 'downloading') return { label: `Baixando ${u.version || 'atualização'}… ${u.percent}%`, enabled: false };
+  if (u.status === 'dev') return { label: 'Atualizações: só no app instalado', enabled: false };
+  return { label: 'Procurar atualizações', click: () => U.check() };
+}
+
 function buildTrayMenu() {
   return Menu.buildFromTemplate([
     { label: 'Mostrar / esconder', click: () => (win.isVisible() ? win.hide() : showWindow()) },
+    { label: 'Configurações…', click: openSettings },
+    updateMenuItem(),
+    { type: 'separator' },
     { label: 'Sempre visível', type: 'checkbox', checked: !!cfg.alwaysOnTop, click: () => setPref({ alwaysOnTop: !cfg.alwaysOnTop }) },
-    { label: 'Lado esquerdo', type: 'checkbox', checked: cfg.side === 'left', click: () => setPref({ side: cfg.side === 'left' ? 'right' : 'left' }) },
-    { label: 'Recolhido', type: 'checkbox', checked: !!cfg.collapsed, click: () => setPref({ collapsed: !cfg.collapsed }) },
+    {
+      label: 'Posição',
+      submenu: [['right', 'Direita'], ['left', 'Esquerda'], ['top', 'Topo (centro)']].map(([v, label]) => ({
+        label, type: 'radio', checked: (cfg.side || 'right') === v, click: () => setPref({ side: v }),
+      })),
+    },
+    { label: 'Recolhido', type: 'checkbox', checked: !!cfg.collapsed, enabled: !autoHideOn(), click: () => setPref({ collapsed: !cfg.collapsed }) },
+    { label: 'Ocultar automaticamente (abre com o mouse)', type: 'checkbox', checked: autoHideOn(), enabled: !!cfg.snapEdges, click: () => setPref({ autoHide: !cfg.autoHide }) },
+    { label: 'Grudar nas bordas', type: 'checkbox', checked: !!cfg.snapEdges, click: () => setPref({ snapEdges: !cfg.snapEdges }) },
     { label: 'Iniciar com o Windows', type: 'checkbox', checked: startupEnabled(), click: () => setStartup(!startupEnabled()) },
     {
       label: 'Janela de contexto',
       submenu: [[200000, '200k'], [400000, '400k'], [1000000, '1M'], [0, 'Automático (200k → 1M)']].map(([v, label]) => ({
         label, type: 'radio', checked: (cfg.contextWindow || 0) === v,
-        click: () => { cfg = S.saveConfig({ contextWindow: v }); tray.setContextMenu(buildTrayMenu()); scheduleTick(0); },
+        click: () => { cfg = S.saveConfig({ contextWindow: v }); tray.setContextMenu(buildTrayMenu()); scheduleTick(0); notifySettings(); },
       })),
     },
     { type: 'separator' },
@@ -185,9 +373,22 @@ function buildTrayMenu() {
 }
 
 function setPref(patch) {
+  // auto-ocultar: recolher/expandir só espia, não muda a preferência guardada
+  // solto não tem auto-ocultar: desligar a borda desliga o auto-ocultar
+  if (patch.snapEdges === false) patch = { ...patch, autoHide: false };
+  if (patch.autoHide === true && !(patch.snapEdges ?? cfg.snapEdges)) { const { autoHide, ...r } = patch; patch = r; }
+  if (autoHideOn() && 'collapsed' in patch && !('autoHide' in patch) && !('snapEdges' in patch)) {
+    const { collapsed, ...rest } = patch;
+    if (Object.keys(rest).length) cfg = S.saveConfig(rest);
+    peek(!collapsed);
+    if (tray) tray.setContextMenu(buildTrayMenu());
+    return;
+  }
+  if ('autoHide' in patch) peeking = false;
   cfg = S.saveConfig(patch);
   applyWindowPrefs();
   if (tray) tray.setContextMenu(buildTrayMenu());
+  notifySettings();
 }
 
 function notify(key, title, body, cooldownMin = 10) {
@@ -214,7 +415,8 @@ function checkAlerts(state) {
   for (const p of state.pending) {
     if (seenPending.has(p.id)) continue;
     seenPending.add(p.id);
-    if (cfg.collapsed) setPref({ collapsed: false });
+    if (autoHideOn()) peek(true);
+    else if (cfg.collapsed) setPref({ collapsed: false });
     showWindow();
     if (!cfg.alwaysOnTop) { win.setAlwaysOnTop(true, 'floating'); win.flashFrame(true); }
     const s = state.sessions.find((x) => x.id === p.session_id);
@@ -255,6 +457,21 @@ function startWatchers() {
   watch(S.FILES.projects, { recursive: true }, (f) => f.endsWith('.jsonl'));
 }
 
+// Som quando uma sessão termina de responder (Trabalhando -> Pronto)
+const prevStatus = new Map();
+let statusSeeded = false;
+function checkDoneSound(state) {
+  let play = false;
+  for (const s of state.sessions) {
+    const p = prevStatus.get(s.id);
+    if (statusSeeded && (p === 'working' || p === 'stalled') && s.status === 'done') play = true;
+    prevStatus.set(s.id, s.status);
+  }
+  statusSeeded = true;
+  const snd = cfg.soundOnDone;
+  if (play && snd && snd !== 'none' && win && !win.isDestroyed()) win.webContents.send('play-sound', { name: snd, volume: cfg.soundVolume });
+}
+
 async function tick() {
   if (ticking) { tickAgain = true; return; }
   ticking = true;
@@ -264,8 +481,17 @@ async function tick() {
     if (lastTickAt - lastBeat > 3000) { fs.writeFileSync(S.FILES.heartbeat, String(lastTickAt)); lastBeat = lastTickAt; }
     cfg = S.loadConfig();
     const state = await C.collect();
+    state.config.collapsed = effCollapsed();
+    state.update = U.state();
     lastState = state;
     if (win && !win.isDestroyed()) win.webContents.send('state', state);
+    checkAutoContinue(state);
+    checkDoneSound(state);
+    if (isTop() && win && !win.isDestroyed() && !effCollapsed() && !animTimer) {
+      const b = bounds();
+      const cur = win.getBounds();
+      if (b.width !== cur.width || b.x !== cur.x) placeWindow(b);
+    }
     checkAlerts(state);
     if (tray) {
       const l = state.limits;
@@ -281,10 +507,70 @@ async function tick() {
 }
 
 ipcMain.handle('get-state', () => lastState);
+
+// ---------- configurações ----------
+const WINDOW_KEYS = ['alwaysOnTop', 'side', 'collapsed', 'autoHide', 'snapEdges'];
+const BOOL_KEYS = ['alwaysOnTop', 'collapsed', 'autoHide', 'snapEdges', 'autoApprove', 'autoContinue', 'usageApi', 'questionsInMonitor', 'permissionsInMonitor'];
+const NUM_KEYS = {
+  soundVolume: [0, 100],
+  autoContinueDelaySec: [0, 1800], usageApiIntervalSec: [10, 3600], activeWindowMin: [10, 1440],
+  questionTimeoutSec: [30, 3600], permissionTimeoutSec: [30, 3600],
+};
+const ALERT_NUM = { contextWarnPct: [10, 100], contextCritPct: [10, 100], limitWarnPct: [10, 100], burnTokensPerMin: [1000, 10000000] };
+
+ipcMain.handle('get-settings', () => {
+  const c = S.loadConfig();
+  const { sessionAutoApprove, sessionAutoContinue, dismissedSessions, pos, miniPos, packagedInit, ...rest } = c;
+  return { cfg: rest, startup: startupEnabled(), hooks: H.status(HOOKS_DIR), dataDir: S.STATE_DIR, version: app.getVersion(), update: U.state() };
+});
+
+ipcMain.handle('save-settings', (_e, patch = {}) => {
+  const out = {};
+  const errors = {};
+  const num = (v, [lo, hi]) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : null; };
+  for (const k of BOOL_KEYS) if (k in patch) out[k] = !!patch[k];
+  if ('side' in patch) out.side = ['left', 'right', 'top'].includes(patch.side) ? patch.side : 'right';
+  if ('soundOnDone' in patch) out.soundOnDone = ['none', 'chime', 'drop', 'chord', 'pop', 'soft'].includes(patch.soundOnDone) ? patch.soundOnDone : 'none';
+  for (const [k, r] of Object.entries(NUM_KEYS)) if (k in patch) { const n = num(patch[k], r); if (n !== null) out[k] = n; }
+  if ('contextWindow' in patch) { const n = Number(patch.contextWindow); if ([0, 200000, 400000, 1000000].includes(n)) out.contextWindow = n; }
+  if (patch.alerts && typeof patch.alerts === 'object') {
+    const a = {};
+    if ('notify' in patch.alerts) a.notify = !!patch.alerts.notify;
+    for (const [k, r] of Object.entries(ALERT_NUM)) if (k in patch.alerts) { const n = num(patch.alerts[k], r); if (n !== null) a[k] = n; }
+    if (Object.keys(a).length) out.alerts = a;
+  }
+  if (Array.isArray(patch.autoApproveExclude)) {
+    const list = patch.autoApproveExclude.map((x) => String(x).trim()).filter(Boolean);
+    const bad = list.filter((x) => { try { new RegExp(x, 'i'); return false; } catch { return true; } });
+    if (bad.length) errors.autoApproveExclude = `Expressão inválida: ${bad.join(' · ')}`;
+    else out.autoApproveExclude = list;
+  }
+  if ('startup' in patch) setStartup(!!patch.startup);
+
+  const winPatch = {};
+  for (const k of WINDOW_KEYS) if (k in out) { winPatch[k] = out[k]; delete out[k]; }
+  if (Object.keys(out).length) cfg = S.saveConfig(out);
+  if (Object.keys(winPatch).length) setPref(winPatch);
+  else if (tray) tray.setContextMenu(buildTrayMenu());
+  scheduleTick(0);
+  return { ok: !Object.keys(errors).length, errors };
+});
+ipcMain.handle('open-settings', () => { openSettings(); return true; });
+ipcMain.handle('update-check', () => { U.check(); return U.state(); });
+ipcMain.handle('update-install', () => U.install());
+ipcMain.handle('hooks-install', async () => { await installHooks(false); return H.status(HOOKS_DIR); });
+ipcMain.handle('hooks-uninstall', async () => { await uninstallHooks(); return H.status(HOOKS_DIR); });
+ipcMain.handle('open-data-dir', () => { shell.openPath(S.STATE_DIR); return true; });
 ipcMain.handle('set-pref', (_e, patch) => {
   const allowed = {};
-  for (const k of ['alwaysOnTop', 'side', 'collapsed']) if (k in patch) allowed[k] = patch[k];
+  for (const k of ['alwaysOnTop', 'side', 'collapsed', 'autoHide', 'snapEdges']) if (k in patch) allowed[k] = patch[k];
   setPref(allowed);
+  return true;
+});
+ipcMain.handle('set-auto-continue', (_e, { sessionId, value }) => {
+  if (sessionId) cfg = S.saveConfig({ sessionAutoContinue: { [sessionId]: !!value } });
+  else cfg = S.saveConfig({ autoContinue: !!value });
+  tick();
   return true;
 });
 ipcMain.handle('set-auto-approve', (_e, { sessionId, value }) => {
@@ -336,8 +622,12 @@ ipcMain.handle('session-command', async (_e, { sessionId, command, entrypoint })
   if (!SESSION_COMMANDS.has(command) || !/^[0-9a-f-]{36}$/i.test(String(sessionId))) return { ok: false };
   const ins = command === '/compact' ? await compactInstruction(sessionId) : { text: '', source: 'none' };
   const topic = ins.text.replace(/\s+/g, ' ').trim().slice(0, 900);
+  return sendToSession(sessionId, command, entrypoint, topic, { source: ins.source, topics: ins.topics || [] });
+});
+
+async function sendToSession(sessionId, command, entrypoint, topic = '', more = {}) {
   const line = topic ? `${command} ${topic}` : command;
-  const extra = { line, source: ins.source, topics: ins.topics || [] };
+  const extra = { line, ...more };
   if (/vscode/i.test(entrypoint || '')) {
     try {
       await shell.openExternal(`vscode://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}`);
@@ -352,7 +642,43 @@ ipcMain.handle('session-command', async (_e, { sessionId, command, entrypoint })
   }
   clipboard.writeText(line);
   return { ok: true, mode: 'clipboard', ...extra };
-});
+}
+
+// Retomar depois do limite: a resposta parou por falta de limite e a sessão tem a chave
+// ligada. Passado o reset (+ folga), digita "continue" na sessão do VS Code.
+// Uma sessão por vez; se o VS Code não vier para a frente, tenta de novo a cada 3 min (até 5x).
+const resumeTries = new Map();
+let resuming = false;
+async function checkAutoContinue(state) {
+  if (resuming) return;
+  const now = Date.now();
+  for (const s of state.sessions) {
+    const lh = s.limitHit;
+    if (!lh || !s.autoContinue) continue;
+    const lw = lh.type === 'seven_day' ? state.limits.sevenDay : state.limits.fiveHour;
+    const resetAt = lh.resetsAt || lw?.resetsAt;
+    if (!resetAt || now < resetAt + (cfg.autoContinueDelaySec || 60) * 1000) continue;
+    let r = resumeTries.get(s.id);
+    if (!r || r.hitTs !== lh.ts) { r = { hitTs: lh.ts, tries: 0, nextAt: 0 }; resumeTries.set(s.id, r); }
+    if (r.tries >= 5 || now < r.nextAt) continue;
+    r.tries++;
+    r.nextAt = now + 3 * 60000;
+    if (!/vscode/i.test(s.entrypoint || '')) {
+      r.tries = 5;
+      notify(`resume-${s.id}-${lh.ts}`, 'Limite do Claude renovado', `${s.title}: digite "continue" para retomar (só no VS Code o monitor digita sozinho).`, 0);
+      continue;
+    }
+    resuming = true;
+    try {
+      const res = await sendToSession(s.id, 'continue', s.entrypoint);
+      if (res.mode === 'sent') notify(`resume-${s.id}-${lh.ts}`, 'Claude retomado', `${s.title}: "continue" enviado depois do reset do limite.`, 0);
+      else if (r.tries >= 5) notify(`resume-fail-${s.id}-${lh.ts}`, 'Não deu para retomar o Claude', `${s.title}: o VS Code não veio para a frente. "continue" está copiado: cole na sessão.`, 0);
+    } finally {
+      resuming = false;
+    }
+    return;
+  }
+}
 ipcMain.handle('dismiss-session', (_e, sessionId) => {
   // grava direto para poder limpar entradas antigas (o merge da config não apaga chaves)
   const raw = S.readJSON(S.FILES.config, {});
@@ -375,12 +701,15 @@ ipcMain.handle('release', (_e, { id }) => { C.cancelPending(id); setTimeout(tick
 ipcMain.handle('refresh-usage', async () => { await C.refreshUsageApi(S.loadConfig(), true); await tick(); return true; });
 ipcMain.handle('open-path', (_e, p) => { if (p && fs.existsSync(p)) shell.openPath(p); return true; });
 ipcMain.handle('hide', () => { win.hide(); return true; });
-ipcMain.handle('mini-height', (_e, h) => {
-  h = Math.round(Number(h) || 0);
-  if (h > 0 && Math.abs(h - miniHeight) > 1) {
-    miniHeight = h;
-    if (cfg.collapsed && win) win.setBounds(bounds());
-  }
+ipcMain.handle('mini-height', (_e, sz) => {
+  const w = Math.round(Number(sz?.w) || 0);
+  const h = Math.round(Number(sz?.h ?? sz) || 0);
+  let changed = false;
+  if (sz?.top) {
+    if (w > 0 && Math.abs(w - miniWidthTop) > 1) { miniWidthTop = w; changed = true; }
+    if (h > 0 && Math.abs(h - miniHeightTop) > 1) { miniHeightTop = h; changed = true; }
+  } else if (h > 0 && Math.abs(h - miniHeight) > 1) { miniHeight = h; changed = true; }
+  if (changed && effCollapsed() && win && !animTimer) placeWindow(bounds());
   return true;
 });
 
@@ -395,6 +724,14 @@ app.whenReady().then(() => {
   setInterval(tick, POLL_MS);
   startWatchers();
   firstRun();
+  U.init((st) => {
+    if (tray) tray.setContextMenu(buildTrayMenu());
+    notifySettings();
+    if (st.status === 'ready') {
+      notify(`update-${st.version}`, `Claude Monitor ${st.version} pronto`, 'Clique em "Atualizar" no painel para reiniciar já na versão nova.', 0);
+    }
+    scheduleTick(0);
+  });
 });
 
 app.on('before-quit', () => {

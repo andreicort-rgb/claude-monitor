@@ -1,5 +1,5 @@
 ﻿<#
-  Digita um comando (/compact ou /clear) na caixa do Claude no VS Code e aperta Enter.
+  Digita um comando (/compact, /clear ou continue) na caixa do Claude no VS Code e aperta Enter.
   -TextB64: texto opcional depois do /compact (os assuntos da fase), em Base64 UTF-8
   para não se perder entre aspas e acentos na linha de comando.
   O monitor abre antes o link da sessão, que foca a caixa de texto dela.
@@ -7,7 +7,7 @@
   e o monitor copia o comando para a área de transferência.
 #>
 param(
-  [Parameter(Mandatory = $true)][ValidateSet('/compact', '/clear')][string]$Command,
+  [Parameter(Mandatory = $true)][ValidateSet('/compact', '/clear', 'continue')][string]$Command,
   [string]$TextB64 = '',
   [int]$SettleMs = 900,
   [switch]$DryRun   # só informa a janela da frente, sem digitar

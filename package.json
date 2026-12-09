@@ -1,6 +1,6 @@
 {
   "name": "claude-monitor",
-  "version": "0.1.8",
+  "version": "2.0.0",
   "description": "Painel lateral discreto de consumo de tokens e sessões do Claude Code",
   "main": "main.js",
   "private": true,
@@ -11,7 +11,7 @@
     "snapshot": "node -e \"require('./lib/collector').collect().then(s=>console.log(JSON.stringify(s,null,2)))\"",
     "setup": "powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1",
     "setup:remove": "powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1 -Uninstall",
-    "dist": "node lib/icon.js && electron-builder --win nsis"
+    "dist": "node lib/icon.js && electron-builder --win nsis --publish never"
   },
   "devDependencies": {
     "electron": "^39.0.0",
@@ -66,6 +66,16 @@
       "uninstallerIcon": "assets/icon.ico",
       "include": "build/installer.nsh",
       "artifactName": "ClaudeMonitor-Setup-${version}.exe"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "andreicort-rgb",
+        "repo": "claude-monitor"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

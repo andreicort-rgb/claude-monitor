@@ -100,8 +100,9 @@
     idle: 'Ociosa',
     stalled: 'Parada?',
     error: 'Erro',
+    limited: 'Sem limite',
   };
-  const STATUS_COLOR = { working: 'var(--ok)', done: 'var(--info)', needs_input: 'var(--warn)', idle: 'var(--faint)', stalled: 'var(--faint)', error: 'var(--crit)' };
+  const STATUS_COLOR = { working: 'var(--ok)', done: 'var(--info)', needs_input: 'var(--warn)', idle: 'var(--faint)', stalled: 'var(--faint)', error: 'var(--crit)', limited: 'var(--warn)' };
 
   // Opus com effort alto: selo amarelo piscando (xhigh/max pisca mais rápido)
   function effortFlag(s) {
@@ -120,6 +121,14 @@
       <button class="cmd${hot}" data-cmd="/clear" data-sid="${esc(s.id)}" data-ep="${esc(s.entrypoint || '')}" title="/clear: começa do zero nesta sessão (o histórico some do contexto). ${how}">⟲ /clear</button>
       <span class="cmd-where">${vs ? 'VS Code' : 'copiar'}</span>
     </div>`;
+  }
+
+  // Retomar: digita "continue" no VS Code depois do reset, se a resposta parou por falta de limite
+  function continueTip(s) {
+    const vs = /vscode/i.test(s.entrypoint || '');
+    const base = 'Retomar sozinho: se a resposta parar por falta de limite, digita "continue" nesta sessão do VS Code assim que o limite renovar.';
+    const when = s.limitHit?.resetsAt ? ` Limite volta às ${new Date(s.limitHit.resetsAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.` : '';
+    return base + when + (vs ? '' : ' Fora do VS Code só avisa.');
   }
 
   let toastTimer = null;
@@ -143,7 +152,6 @@
     ].join('');
     const flag = effortFlag(s);
     const flagHtml = flag ? `<span class="effort-flag ${flag}" title="Opus com effort ${esc(s.effort)}: consumo alto por resposta">⚡ ${esc(s.effort.toUpperCase())}</span>` : '';
-    const advice = (s.advice || []).map((a) => `<div class="advice ${a.level}">${esc(a.text)}</div>`).join('');
     const tip = s.lastPrompt ? `Último pedido: ${s.lastPrompt}` : s.title;
     return `<div class="card ${s.status}" data-id="${esc(s.id)}">
       <div class="card-top">
@@ -165,14 +173,19 @@
         <div class="stat"><b>${fmtK(s.tokens?.total)}</b>total</div>
         ${sparkSVG(s.sparkline)}
       </div>
-      ${advice}
       ${cmdButtons(s)}
       <div class="card-foot">
         <span class="foot-info">${s.hooked ? (s.autoApproved ? `${s.autoApproved} autoaprovadas · ` : '') + ago(s.updated) : 'sem hook · ' + ago(s.updated)}</span>
-        <label class="switch small" title="Autoaprovar permissões desta sessão">
-          <span>autoaprovar</span>
-          <input type="checkbox" data-auto="${esc(s.id)}" ${s.autoApprove ? 'checked' : ''}><i></i>
-        </label>
+        <div class="foot-switches">
+          <label class="switch small" title="${esc(continueTip(s))}">
+            <span>retomar</span>
+            <input type="checkbox" data-continue="${esc(s.id)}" ${s.autoContinue ? 'checked' : ''}><i></i>
+          </label>
+          <label class="switch small" title="Autoaprovar permissões desta sessão">
+            <span>autoaprovar</span>
+            <input type="checkbox" data-auto="${esc(s.id)}" ${s.autoApprove ? 'checked' : ''}><i></i>
+          </label>
+        </div>
       </div>
     </div>`;
   }
@@ -182,6 +195,8 @@
     const { limits, sessions, config } = state;
     document.body.classList.toggle('collapsed', !!config.collapsed);
     document.body.classList.toggle('left', config.side === 'left');
+    document.body.classList.toggle('top', config.side === 'top');
+    document.body.classList.toggle('free', config.snapEdges === false);
     $('btnPin').classList.toggle('on', !!config.alwaysOnTop);
     $('btnPin').title = config.alwaysOnTop ? 'Sempre visível (ligado)' : 'Sempre visível (desligado)';
     $('defaultAuto').checked = !!config.autoApprove;
@@ -205,8 +220,23 @@
     $('miniSessions').innerHTML = sessions.map((s) =>
       `<div class="mini-dot ${s.status} ${effortFlag(s) ? 'eff-' + effortFlag(s) : ''}" title="${esc(s.title)} · ${STATUS[s.status] || ''}${s.effort ? ' · effort ' + esc(s.effort) : ''}" style="background:${STATUS_COLOR[s.status]}"></div>`).join('');
 
+    renderUpdate(state.update);
     renderModal();
-    if (config.collapsed) requestAnimationFrame(() => api.setMiniHeight?.(Math.ceil($('panel').getBoundingClientRect().height)));
+    if (config.collapsed) requestAnimationFrame(() => {
+      const r = $('panel').getBoundingClientRect();
+      api.setMiniHeight?.({ w: Math.ceil(r.width), h: Math.ceil(r.height), top: config.side === 'top' });
+    });
+  }
+
+  // ---------- atualização ----------
+  function renderUpdate(u) {
+    const bar = $('updateBar');
+    const ready = u?.status === 'ready';
+    const dl = u?.status === 'downloading';
+    bar.classList.toggle('hidden', !ready && !dl);
+    $('miniUpdate').classList.toggle('hidden', !ready);
+    if (ready) bar.innerHTML = `<span>Versão <b>${esc(u.version)}</b> pronta</span><button class="update-btn" data-update>Atualizar</button>`;
+    else if (dl) bar.innerHTML = `<span>Baixando a versão ${esc(u.version || '')}… ${u.percent || 0}%</span>`;
   }
 
   // ---------- modal ----------
@@ -322,6 +352,7 @@
       if (p) { dismissed.delete(p.id); modalId = null; renderModal(); }
     }
     if (e.target.id === 'refresh') api.refreshUsage();
+    if (e.target.closest('[data-update]')) { e.target.textContent = 'Reiniciando…'; api.installUpdate?.(); }
     const cmd = e.target.closest('[data-cmd]');
     if (cmd) {
       const { cmd: command, sid, ep } = cmd.dataset;
@@ -335,10 +366,15 @@
   });
   document.addEventListener('change', (e) => {
     if (e.target.dataset.auto) api.setAutoApprove(e.target.dataset.auto, e.target.checked);
+    if (e.target.dataset.continue) api.setAutoContinue(e.target.dataset.continue, e.target.checked);
     if (e.target.id === 'defaultAuto') api.setAutoApprove(null, e.target.checked);
   });
+  $('btnSettings').addEventListener('click', () => api.openSettings?.());
+  $('miniUpdate').addEventListener('click', () => api.installUpdate?.());
   $('btnPin').addEventListener('click', () => api.setPref({ alwaysOnTop: !state.config.alwaysOnTop }));
-  $('btnSide').addEventListener('click', () => api.setPref({ side: state.config.side === 'left' ? 'right' : 'left' }));
+  // direita -> esquerda -> topo -> direita
+  $('btnSide').addEventListener('click', () => api.setPref({ side: { right: 'left', left: 'top', top: 'right' }[state.config.side] || 'right' }));
+  api.onPlaySound?.((p) => window.playMonitorSound?.(p.name, p.volume));
   $('btnCollapse').addEventListener('click', () => api.setPref({ collapsed: true }));
   $('btnExpand').addEventListener('click', () => api.setPref({ collapsed: false }));
   $('miniSessions').addEventListener('click', () => api.setPref({ collapsed: false }));
@@ -381,7 +417,7 @@
         sevenDay: { pct: 31, resetsAt: now + 3 * 86400000 + 5 * 3600000 },
       },
       hooksInstalled: true,
-      config: { alwaysOnTop: true, side: 'right', collapsed: false, autoApprove: true },
+      config: { alwaysOnTop: true, side: 'right', collapsed: false, autoApprove: true, snapEdges: true },
       pending: [{
         id: 'p1', kind: 'question', session_id: 's2', created: now, timeoutSec: 600,
         questions: [{
@@ -399,7 +435,7 @@
             { level: 'warn', text: 'Contexto em 76%: se mudou de assunto, um /clear economiza tokens.' },
             { level: 'crit', text: 'Consumo alto: 71k tokens/min nos últimos 5 min. Avalie um /clear ou dividir a tarefa.' },
           ] }),
-        mk({ id: 's3', title: 'Revisar documentação', project: 'docs', cwd: 'C:/docs', version: '2.1.330', model: 'claude-sonnet-5-5', status: 'done', effort: 'medium', activity: 'Pronto: esperando seu próximo pedido', updated: now - 7 * 60000, context: { used: 38000, size: 200000, pct: 19 }, burnPerMin: 0, tokens: { output: 12000, total: 420000 }, sparkline: spark(2000).map((v, i) => (i > 22 ? 0 : v)), autoApprove: false }),
+        mk({ id: 's3', entrypoint: 'claude-vscode', title: 'Revisar documentação', project: 'docs', cwd: 'C:/docs', version: '2.1.330', model: 'claude-sonnet-5-5', status: 'limited', autoContinue: true, limitHit: { ts: now - 60000, resetsAt: now + 42 * 60000, type: 'five_hour' }, effort: 'medium', activity: 'Limite de 5 horas atingido · volta às 21:10', updated: now - 7 * 60000, context: { used: 38000, size: 200000, pct: 19 }, burnPerMin: 0, tokens: { output: 12000, total: 420000 }, sparkline: spark(2000).map((v, i) => (i > 22 ? 0 : v)), autoApprove: false }),
       ],
     };
     const emit = () => listeners.forEach((cb) => cb(JSON.parse(JSON.stringify(s))));
@@ -411,6 +447,7 @@
       setPref: async (p) => { Object.assign(s.config, p); emit(); },
       sessionCommand: async (id, command, ep) => { await new Promise((r) => setTimeout(r, 800)); const topics = command === '/compact' ? ['Ajuste no cálculo de comissão', 'Testes da regra de comissão'] : []; return { ok: true, mode: /vscode/.test(ep) ? 'sent' : 'clipboard', source: 'ia', topics }; },
       dismissSession: async (id) => { s.sessions = s.sessions.filter((x) => x.id !== id); emit(); },
+      setAutoContinue: async (id, v) => { s.sessions.find((x) => x.id === id).autoContinue = v; emit(); },
       setAutoApprove: async (id, v) => { if (id) s.sessions.find((x) => x.id === id).autoApprove = v; else s.config.autoApprove = v; emit(); },
       answer: async (id, payload) => {
         console.log('resposta', id, payload);

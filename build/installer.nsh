@@ -3,6 +3,10 @@
 !macro customInstall
   ; atalho antigo de inicialização criado pelo setup.ps1 (versão de desenvolvimento)
   Delete "$SMSTARTUP\Claude Monitor.lnk"
+  ; instalação nova: já inicia com o Windows (o mesmo valor que o app liga/desliga)
+  ${ifNot} ${isUpdated}
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "local.claude-monitor" '"$INSTDIR\Claude Monitor.exe"'
+  ${endIf}
 !macroend
 
 !macro customUnInstall

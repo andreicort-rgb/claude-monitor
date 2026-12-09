@@ -1,0 +1,216 @@
+// Tela de configurações: cada mudança grava na hora (o main valida e aplica).
+(() => {
+  const api = window.monitor || mockApi();
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+  const SECTIONS = [
+    {
+      title: 'Janela',
+      items: [
+        { k: 'alwaysOnTop', type: 'bool', label: 'Sempre visível', help: 'Fica acima das outras janelas.' },
+        { k: 'side', type: 'select', label: 'Posição', options: [['right', 'Direita'], ['left', 'Esquerda'], ['top', 'Topo (centro)']], help: 'No topo, o modo mini vira uma faixa horizontal e os cards aparecem lado a lado.' },
+        { k: 'snapEdges', type: 'bool', label: 'Grudar nas bordas', help: 'Desligado: arraste o painel pelo cabeçalho e o modo mini por qualquer parte dele.' },
+        { k: 'autoHide', type: 'bool', label: 'Ocultar automaticamente', disabledIf: (c) => !c.snapEdges, help: 'Fica no modo mini e abre o painel ao passar o mouse. Só com "Grudar nas bordas" ligado.' },
+        { k: 'collapsed', type: 'bool', label: 'Recolhido (modo mini)', disabledIf: (c) => c.autoHide && c.snapEdges, help: 'Com o ocultar automático ligado, quem decide é o mouse.' },
+        { k: 'startup', type: 'bool', label: 'Iniciar com o Windows' },
+      ],
+    },
+    {
+      title: 'Sessões',
+      items: [
+        { k: 'autoApprove', type: 'bool', label: 'Autoaprovar em sessões novas', help: 'Cada card tem a sua chave; esta é a posição inicial.' },
+        { k: 'autoContinue', type: 'bool', label: 'Retomar em sessões novas', help: 'Quando a resposta parar por falta de limite, digita "continue" no VS Code depois do reset.' },
+        { k: 'autoContinueDelaySec', type: 'number', label: 'Folga depois do reset', unit: 's', min: 0, max: 1800 },
+        { k: 'contextWindow', type: 'select', label: 'Janela de contexto da barra', options: [[200000, '200k'], [400000, '400k'], [1000000, '1M'], [0, 'Automático (200k → 1M)']] },
+        { k: 'activeWindowMin', type: 'number', label: 'Mostrar sessões ativas nos últimos', unit: 'min', min: 10, max: 1440 },
+      ],
+    },
+    {
+      title: 'Perguntas e aprovações',
+      items: [
+        { k: 'questionsInMonitor', type: 'bool', label: 'Responder perguntas do Claude no monitor' },
+        { k: 'permissionsInMonitor', type: 'bool', label: 'Aprovar permissões no monitor', help: 'Desligado: o que não for autoaprovado volta para o Claude Code.' },
+        { k: 'questionTimeoutSec', type: 'number', label: 'Esperar resposta de pergunta por', unit: 's', min: 30, max: 3600 },
+        { k: 'permissionTimeoutSec', type: 'number', label: 'Esperar aprovação por', unit: 's', min: 30, max: 3600 },
+      ],
+    },
+    {
+      title: 'Limites de uso',
+      items: [
+        { k: 'usageApi', type: 'bool', label: 'Consultar a API de uso', help: 'Sem ela, os medidores vêm só da statusline das sessões abertas.' },
+        { k: 'usageApiIntervalSec', type: 'number', label: 'Atualizar a cada', unit: 's', min: 10, max: 3600, help: 'Se a API pedir pausa (429), o monitor espera o tempo que ela pedir.' },
+      ],
+    },
+    {
+      title: 'Alertas',
+      items: [
+        { k: 'alerts.notify', type: 'bool', label: 'Notificações do Windows' },
+        { k: 'alerts.limitWarnPct', type: 'number', label: 'Avisar quando o limite passar de', unit: '%', min: 10, max: 100 },
+        { k: 'alerts.contextWarnPct', type: 'number', label: 'Contexto: atenção a partir de', unit: '%', min: 10, max: 100 },
+        { k: 'alerts.contextCritPct', type: 'number', label: 'Contexto: notificar a partir de', unit: '%', min: 10, max: 100 },
+        { k: 'alerts.burnTokensPerMin', type: 'number', label: 'Consumo alto a partir de', unit: 'tok/min', min: 1000, max: 10000000 },
+      ],
+    },
+    {
+      title: 'Som',
+      items: [
+        { k: 'soundOnDone', type: 'sound', label: 'Quando o Claude terminar de responder' },
+        { k: 'soundVolume', type: 'number', label: 'Volume', unit: '%', min: 0, max: 100 },
+      ],
+    },
+  ];
+
+  let data = null;
+
+  const get = (k) => k.split('.').reduce((o, p) => o?.[p], k === 'startup' ? { startup: data.startup } : data.cfg);
+  const patchFor = (k, v) => {
+    const [a, b] = k.split('.');
+    return b ? { [a]: { [b]: v } } : { [a]: v };
+  };
+
+  let savedTimer = null;
+  async function save(k, v) {
+    const r = await api.saveSettings(patchFor(k, v));
+    const errEl = document.querySelector(`[data-err="${k}"]`);
+    if (errEl) errEl.textContent = r?.errors?.[k] || '';
+    if (!r?.ok) return; // mantém o que foi digitado para corrigir
+    {
+      $('saved').classList.add('show');
+      clearTimeout(savedTimer);
+      savedTimer = setTimeout(() => $('saved').classList.remove('show'), 1400);
+    }
+    await load(); // valores já validados (ex.: número fora da faixa)
+  }
+
+  function control(it) {
+    const v = get(it.k);
+    if (it.type === 'bool') return `<label class="switch"><input type="checkbox" data-k="${it.k}" ${v ? 'checked' : ''}><i></i></label>`;
+    if (it.type === 'select') {
+      return `<select data-k="${it.k}">${it.options.map(([val, lab]) => `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(lab)}</option>`).join('')}</select>`;
+    }
+    if (it.type === 'sound') {
+      const opts = (window.MONITOR_SOUNDS || []).map(([val, lab]) => `<option value="${val}" ${val === v ? 'selected' : ''}>${esc(lab)}</option>`).join('');
+      return `<div class="num"><select data-k="${it.k}">${opts}</select><button class="btn" data-act="play" title="Ouvir">▶</button></div>`;
+    }
+    if (it.type === 'number') return `<div class="num"><input type="number" data-k="${it.k}" value="${esc(v)}" min="${it.min}" max="${it.max}"><span>${esc(it.unit || '')}</span></div>`;
+    return '';
+  }
+
+  function row(it) {
+    const dis = it.disabledIf?.(data.cfg) ? ' disabled' : '';
+    const help = it.help ? `<small>${esc(it.help)}</small>` : '';
+    if (it.type === 'lines') {
+      return `<div class="row col"><div class="lbl"><b>${esc(it.label)}</b>${help}</div>
+        <textarea data-k="${it.k}" spellcheck="false">${esc((get(it.k) || []).join('\n'))}</textarea>
+        <div class="err" data-err="${it.k}"></div></div>`;
+    }
+    return `<div class="row${dis}"><div class="lbl"><b>${esc(it.label)}</b>${help}</div>${control(it)}</div>`;
+  }
+
+  function updateSection() {
+    const u = data.update || {};
+    const txt = {
+      dev: 'Rodando pelo código-fonte: atualização só no app instalado.',
+      idle: 'Ainda não procurou.',
+      checking: 'Procurando…',
+      none: 'Você está na versão mais nova.',
+      downloading: `Baixando a versão ${u.version || ''}… ${u.percent || 0}%`,
+      ready: `Versão ${u.version} pronta para instalar.`,
+      error: `Não deu para procurar: ${u.error || ''}`,
+    }[u.status] || '';
+    const btn = u.status === 'ready'
+      ? '<button class="btn" data-act="update-install">Atualizar e reiniciar</button>'
+      : u.status === 'dev' ? '' : `<button class="btn" data-act="update-check" ${u.status === 'checking' || u.status === 'downloading' ? 'disabled' : ''}>Procurar atualizações</button>`;
+    return `<section class="sec"><h2>Atualizações</h2><div class="box">
+      <div class="row"><div class="lbl"><b>Versão ${esc(data.version || '')}</b><small>${esc(txt)} As versões novas vêm das releases do GitHub e baixam sozinhas.</small></div>${btn}</div>
+    </div></section>`;
+  }
+
+  function hooksSection() {
+    const st = data.hooks;
+    const tag = st === 'ok' ? '<span class="tag ok">instalados</span>'
+      : st === 'other' ? '<span class="tag warn">apontam para outra pasta</span>'
+        : '<span class="tag warn">não instalados</span>';
+    return `<section class="sec"><h2>Hooks e dados</h2><div class="box">
+      <div class="row"><div class="lbl"><b>Hooks do Claude Code</b><small>Status das sessões, autoaprovação e perguntas no monitor. Mexe no ~/.claude/settings.json, com backup.</small></div>${tag}</div>
+      <div class="row"><div class="btns">
+        <button class="btn" data-act="install">${st === 'ok' ? 'Reinstalar' : 'Instalar'} hooks</button>
+        ${st === 'none' ? '' : '<button class="btn danger" data-act="uninstall">Remover hooks…</button>'}
+        <button class="btn" data-act="data">Abrir pasta de dados</button>
+      </div></div>
+    </div></section>`;
+  }
+
+  function render() {
+    const scroll = $('form').scrollTop;
+    const focused = document.activeElement?.dataset?.k;
+    $('form').innerHTML = SECTIONS.map((s) => `<section class="sec"><h2>${esc(s.title)}</h2><div class="box">${s.items.map(row).join('')}</div></section>`).join('') + updateSection() + hooksSection();
+    $('form').scrollTop = scroll;
+    if (focused) document.querySelector(`[data-k="${focused}"]`)?.focus();
+    $('version').textContent = `Claude Monitor ${data.version || ''}`;
+  }
+
+  async function load() {
+    data = await api.getSettings();
+    // não redesenha por cima de um campo que está sendo digitado
+    const a = document.activeElement;
+    if (a && (a.tagName === 'TEXTAREA' || a.type === 'number')) return;
+    render();
+  }
+
+  document.addEventListener('change', (e) => {
+    const k = e.target.dataset.k;
+    if (!k) return;
+    if (e.target.type === 'checkbox') save(k, e.target.checked);
+    else if (e.target.tagName === 'SELECT') {
+      save(k, k === 'contextWindow' ? Number(e.target.value) : e.target.value);
+      if (k === 'soundOnDone') window.playMonitorSound?.(e.target.value, data.cfg.soundVolume);
+    }
+    else if (e.target.type === 'number') { e.target.blur(); save(k, Number(e.target.value)); }
+    else if (e.target.tagName === 'TEXTAREA') save(k, e.target.value.split('\n'));
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.type === 'number') e.target.blur();
+  });
+  document.addEventListener('click', async (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'install') { await api.installHooks(); load(); }
+    if (act === 'uninstall') { await api.uninstallHooks(); load(); }
+    if (act === 'data') api.openDataDir();
+    if (act === 'update-check') { await api.checkUpdate?.(); load(); }
+    if (act === 'update-install') api.installUpdate?.();
+    if (act === 'play') window.playMonitorSound?.(data.cfg.soundOnDone, data.cfg.soundVolume);
+  });
+  api.onSettingsChanged?.(load);
+  load();
+
+  // Pré-visualização no navegador (sem Electron)
+  function mockApi() {
+    const cfg = {
+      alwaysOnTop: true, side: 'right', collapsed: false, autoHide: false, snapEdges: true,
+      autoApprove: true, autoContinue: false, autoContinueDelaySec: 60, contextWindow: 400000, activeWindowMin: 240,
+      questionsInMonitor: true, permissionsInMonitor: true, questionTimeoutSec: 600, permissionTimeoutSec: 300,
+      usageApi: true, usageApiIntervalSec: 10, soundOnDone: 'chime', soundVolume: 60,
+      alerts: { notify: true, limitWarnPct: 80, contextWarnPct: 60, contextCritPct: 80, burnTokensPerMin: 60000 },
+      autoApproveExclude: ['rm\\s+-[a-z]*r[a-z]*f', 'git\\s+push\\b[^"]*(--force|-f\\b)', 'RDB\\d'],
+    };
+    const st = { cfg, startup: true, hooks: 'ok', version: 'dev' };
+    return {
+      getSettings: async () => JSON.parse(JSON.stringify(st)),
+      saveSettings: async (p) => {
+        for (const [k, v] of Object.entries(p)) {
+          if (k === 'startup') st.startup = v;
+          else if (k === 'alerts') Object.assign(cfg.alerts, v);
+          else if (k === 'autoApproveExclude') {
+            const bad = v.filter((x) => { try { new RegExp(x); return false; } catch { return true; } });
+            if (bad.length) return { ok: false, errors: { autoApproveExclude: `Expressão inválida: ${bad.join(' · ')}` } };
+            cfg[k] = v.filter(Boolean);
+          } else cfg[k] = v;
+        }
+        return { ok: true, errors: {} };
+      },
+      installHooks: async () => 'ok', uninstallHooks: async () => 'none', openDataDir: async () => true,
+    };
+  }
+})();

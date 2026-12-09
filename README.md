@@ -6,17 +6,24 @@ Painel lateral discreto (Electron) para acompanhar o consumo do Claude Code.
 
 - **Gauges de 5 h e da semana** em %, de verde a vermelho, com hora (e dia) do reset.
 - **Sessões abertas**, cada uma com:
-  - status: **Trabalhando**, **Pronto** (terminou o que você pediu), **Precisa de você** (pergunta ou aprovação), **Ociosa**, **Parada?** (sem sinal há 15 min) e **Erro**;
+  - status: **Trabalhando**, **Pronto** (terminou o que você pediu), **Precisa de você** (pergunta ou aprovação), **Sem limite** (parou por falta de limite, com a hora em que volta), **Ociosa**, **Parada?** (sem sinal há 15 min) e **Erro**;
   - o que o Claude está fazendo agora, versão do Claude Code e modelo;
   - contexto usado (barra com marcas em 60% e 80%), tokens/min dos últimos 5 min, saída, total e gráfico dos últimos 30 min;
-  - dicas e alertas: contexto alto, consumo desenfreado, sessão já compactada várias vezes (sugere `/compact`, `/clear` ou sessão nova);
   - botões **/compact** e **/clear**: o /compact usa a IA (`claude -p` com Haiku, na sua conta, sem ferramentas e sem hooks) para listar todos os assuntos tratados desde o último /compact e envia `/compact Fase concluída. Assuntos tratados: A; B; C...`, para o resumo guardar todos eles. Se a IA não responder, a lista sai dos próprios prompts. Em sessões do VS Code, o monitor foca a sessão pelo link da extensão e digita o comando com Enter (só se o VS Code estiver na frente; senão copia o comando). No app desktop e no terminal o botão copia o comando para colar;
   - **×** para fechar o card (ele volta se a sessão receber um pedido novo);
+  - chave **retomar**: se a resposta parar por falta de limite, digita `continue` na sessão do VS Code logo depois do reset (desligada por padrão);
   - chave **autoaprovar** por sessão (ligada por padrão; a chave "auto padrão" vale para sessões novas).
 - **Modal de perguntas**: quando o Claude usa uma pergunta de múltipla escolha, ela aparece no painel e você responde ali. "Responder no Claude" devolve a pergunta para a janela do Claude.
 - **Modal de aprovação** quando a autoaprovação está desligada ou o comando casa com uma regra de proteção.
-- Botões: sempre visível (alfinete), trocar de lado, recolher (vira uma faixa com mini gauges), esconder (fica na bandeja).
+- Botões: configurações (engrenagem), sempre visível (alfinete), trocar de posição (direita → esquerda → topo), recolher (modo mini), esconder (fica na bandeja).
+- **Posição Topo**: o modo mini vira uma faixa horizontal no centro do topo e o painel mostra os cards lado a lado.
+- **Ocultar automaticamente**: fica no modo mini e o painel desliza para fora da borda ao passar o mouse (só com "Grudar nas bordas").
+- **Grudar nas bordas** desligado: arraste o painel e o modo mini para onde quiser; cada um lembra a posição.
+- **Som** quando uma sessão termina de responder: Sino, Gota, Acorde, Pop ou Suave, com volume.
+- **Configurações** numa janela própria (engrenagem ou menu da bandeja); as mudanças valem na hora.
+- **Atualização com 1 clique**: o app procura versões novas nas releases do GitHub, baixa sozinho e mostra "Atualizar" no painel.
 - Notificações do Windows para pedidos novos, contexto crítico, consumo alto e limite acima de 80%.
+- Selo ⚡ do effort HIGH/XHIGH no Opus com brilho lento e discreto.
 
 ## Instalador (.exe)
 
