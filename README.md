@@ -1,0 +1,99 @@
+# Claude Monitor
+
+Painel lateral discreto (Electron) para acompanhar o consumo do Claude Code.
+
+- **Gauges de 5 h e da semana** em %, de verde a vermelho, com hora (e dia) do reset.
+- **Sessões abertas**, cada uma com:
+  - status: **Trabalhando**, **Pronto** (terminou o que você pediu), **Precisa de você** (pergunta ou aprovação), **Ociosa**, **Parada?** (sem sinal há 15 min) e **Erro**;
+  - o que o Claude está fazendo agora, versão do Claude Code e modelo;
+  - contexto usado (barra com marcas em 60% e 80%), tokens/min dos últimos 5 min, saída, total e gráfico dos últimos 30 min;
+  - dicas e alertas: contexto alto, consumo desenfreado, sessão já compactada várias vezes (sugere `/compact`, `/clear` ou sessão nova);
+  - chave **autoaprovar** por sessão (ligada por padrão; a chave "auto padrão" vale para sessões novas).
+- **Modal de perguntas**: quando o Claude usa uma pergunta de múltipla escolha, ela aparece no painel e você responde ali. "Responder no Claude" devolve a pergunta para a janela do Claude.
+- **Modal de aprovação** quando a autoaprovação está desligada ou o comando casa com uma regra de proteção.
+- Botões: sempre visível (alfinete), trocar de lado, recolher (vira uma faixa com mini gauges), esconder (fica na bandeja).
+- Notificações do Windows para pedidos novos, contexto crítico, consumo alto e limite acima de 80%.
+
+## Instalador (.exe)
+
+```powershell
+npm run dist
+```
+
+Gera `dist\ClaudeMonitor-Setup-<versão>.exe`. O instalador é por usuário (sem pedir admin), deixa escolher a pasta, cria os atalhos na área de trabalho e no menu Iniciar e abre o monitor no fim. Na primeira vez que o monitor abre, ele já liga o início com o Windows e pergunta se pode registrar os hooks. Pelo menu da bandeja dá para instalar, reinstalar ou remover os hooks e ligar/desligar a inicialização. Os hooks rodam com o Node.js do sistema. O desinstalador remove os hooks e a inicialização. Atualizar instalando por cima mantém os dois.
+
+O .exe não é assinado, então o Windows SmartScreen pode avisar na primeira execução ("Mais informações" → "Executar assim mesmo").
+
+## Sessões fechadas
+
+O hook guarda o processo do Claude de cada sessão. Se ele some (aba do VS Code ou terminal fechado sem "sessão encerrada"), o card sai na hora. No app desktop o processo pode dormir com a sessão ainda aberta, então lá o card sai pelo SessionEnd ou depois de 4 h sem atividade.
+
+## Setup sem instalador (pasta do projeto)
+
+```powershell
+npm run setup
+```
+
+Instala o Electron se faltar, gera o ícone, cria os atalhos na área de trabalho e no menu Iniciar e coloca o monitor na inicialização do Windows. Opções do `setup.ps1`: `-NoStartup`, `-Hooks` (também registra os hooks), `-Start` (abre no fim) e `-Uninstall` (remove os atalhos). A inicialização também liga e desliga pelo menu do ícone na bandeja ("Iniciar com o Windows").
+
+## Limite da API de uso (HTTP 429)
+
+O endpoint de uso limita consultas por login. Se outros apps (Clawd, BurnClaw, WhereMyTokens…) também consultam, o limite é dividido. O monitor consulta a cada 5 min. Quando recebe 429, ele espera (respeita o `Retry-After` ou aumenta a pausa de 5 até 60 min) e continua mostrando o último valor bom, com a idade. Esse valor fica salvo em `~/.claude-monitor/usage-cache.json`.
+
+## Como rodar manualmente
+
+```powershell
+npm install
+```
+
+```powershell
+npm run install-hooks
+```
+
+```powershell
+npm start
+```
+
+Depois de instalar os hooks, abra uma sessão nova do Claude Code para eles valerem.
+
+## De onde vêm os dados
+
+| Dado | Fonte |
+|---|---|
+| % de 5 h e semana | statusline do Claude Code (CLI) ou, no app desktop, o endpoint de uso que o `/usage` consulta, com o token local de `~/.claude/.credentials.json` (só leitura, a cada 3 min; desligue com `"usageApi": false`) |
+| Status, atividade, perguntas, aprovações | hooks em `hooks/monitor-hook.js` |
+| Tokens, contexto, versão, modelo, título | transcripts em `~/.claude/projects/*/*.jsonl` |
+
+O estado fica em `~/.claude-monitor/` (`config.json`, `sessions/`, `pending/`, `answers/`).
+
+## Autoaprovação e proteção
+
+A autoaprovação aprova toda permissão da sessão, **exceto** quando a ferramenta e a entrada casam com algum regex de `autoApproveExclude` no `~/.claude-monitor/config.json`. O padrão já protege `rm -rf`, `Remove-Item -Recurse`, `git push --force`, `git reset --hard`, `git clean -f`, qualquer coisa com `RDB<n>`, `DROP TABLE` e `global_kill`. Esses casos vão para o modal.
+
+Se o monitor estiver fechado, nada muda: as perguntas e aprovações seguem o fluxo normal do Claude.
+
+## Configuração (`~/.claude-monitor/config.json`)
+
+```json
+{
+  "autoApprove": true,
+  "autoApproveExclude": ["rm\\s+-[a-z]*r[a-z]*f", "RDB\\d"],
+  "questionsInMonitor": true,
+  "permissionsInMonitor": true,
+  "questionTimeoutSec": 600,
+  "permissionTimeoutSec": 300,
+  "usageApi": true,
+  "activeWindowMin": 240,
+  "alerts": { "notify": true, "contextWarnPct": 60, "contextCritPct": 80, "burnTokensPerMin": 60000, "limitWarnPct": 80 }
+}
+```
+
+## Convivência com Clawd e BurnClaw
+
+O instalador não mexe nos hooks de outros apps. Se mais de um app segurar o `PermissionRequest` ao mesmo tempo, quem responder primeiro decide. Se houver conflito, desligue a parte de aprovação em um deles (`"permissionsInMonitor": false` e `"questionsInMonitor": false` aqui).
+
+## Desinstalar
+
+```powershell
+npm run uninstall-hooks
+```

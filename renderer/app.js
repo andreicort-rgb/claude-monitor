@@ -1,0 +1,360 @@
+/* Claude Monitor: interface do painel lateral. */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const api = window.monitor || createMock();
+
+  let state = null;
+  let modalId = null;          // pedido aberto no modal
+  const dismissed = new Set(); // pedidos que o usuário fechou ("responder no Claude")
+
+  // ---------- utilitários ----------
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  // verde (0%) → amarelo (50%) → vermelho (100%)
+  const heat = (pct) => `hsl(${Math.round(130 * (1 - clamp(pct, 0, 100) / 100))}, 68%, 52%)`;
+  const fmtK = (n) => {
+    if (n == null) return '—';
+    if (n >= 1e6) return (n / 1e6).toFixed(1).replace('.', ',') + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1).replace('.', ',') + 'k';
+    return String(Math.round(n));
+  };
+  const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  const hhmm = (d) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  function until(ms) {
+    if (ms <= 0) return 'agora';
+    const m = Math.round(ms / 60000);
+    const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+    if (d) return `${d}d ${h}h`;
+    if (h) return `${h}h${String(mm).padStart(2, '0')}`;
+    return `${mm} min`;
+  }
+  function ago(ts) {
+    if (!ts) return '';
+    const s = Math.round((Date.now() - ts) / 1000);
+    if (s < 60) return `${s}s atrás`;
+    if (s < 3600) return `${Math.round(s / 60)} min atrás`;
+    return `${Math.round(s / 3600)}h atrás`;
+  }
+  const shortModel = (m) => (m || '').replace(/^claude-/, '').replace(/-\d{8}$/, '').replace(/-(\d+)-(\d+)/, ' $1.$2');
+
+  // ---------- gauges ----------
+  function arcPath(cx, cy, r, a0, a1) {
+    const p = (a) => [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+    const [x0, y0] = p(a0), [x1, y1] = p(a1);
+    const large = a1 - a0 > Math.PI ? 1 : 0;
+    return `M${x0.toFixed(2)},${y0.toFixed(2)} A${r},${r} 0 ${large} 1 ${x1.toFixed(2)},${y1.toFixed(2)}`;
+  }
+  function gaugeSVG(pct, { size = 120, stroke = 9, label = '', mini = false } = {}) {
+    const has = pct != null;
+    const v = has ? clamp(pct, 0, 100) : 0;
+    const cx = size / 2, cy = size / 2 + (mini ? 2 : 8), r = size / 2 - stroke - 2;
+    const start = Math.PI * 0.75, span = Math.PI * 1.5; // 270°
+    const end = start + span * (v / 100);
+    let ticks = '';
+    if (!mini) {
+      for (let i = 0; i <= 10; i++) {
+        const a = start + span * (i / 10);
+        const r1 = r + stroke / 2 + 2, r2 = r1 + (i % 5 === 0 ? 5 : 3);
+        ticks += `<line x1="${cx + r1 * Math.cos(a)}" y1="${cy + r1 * Math.sin(a)}" x2="${cx + r2 * Math.cos(a)}" y2="${cy + r2 * Math.sin(a)}" stroke="rgba(255,255,255,${i % 5 === 0 ? 0.35 : 0.16})" stroke-width="1"/>`;
+      }
+    }
+    const col = has ? heat(v) : '#555';
+    const needleA = end;
+    const nx = cx + (r - stroke - 4) * Math.cos(needleA), ny = cy + (r - stroke - 4) * Math.sin(needleA);
+    return `<svg viewBox="0 0 ${size} ${size - (mini ? 4 : 10)}">
+      ${ticks}
+      <path d="${arcPath(cx, cy, r, start, start + span)}" stroke="rgba(255,255,255,.08)" stroke-width="${stroke}" fill="none" stroke-linecap="round"/>
+      ${has && v > 0.5 ? `<path d="${arcPath(cx, cy, r, start, end)}" stroke="${col}" stroke-width="${stroke}" fill="none" stroke-linecap="round" style="filter:drop-shadow(0 0 4px ${col})"/>` : ''}
+      ${!mini && has ? `<line x1="${cx}" y1="${cy}" x2="${nx}" y2="${ny}" stroke="rgba(255,255,255,.55)" stroke-width="1.5" stroke-linecap="round"/><circle cx="${cx}" cy="${cy}" r="3" fill="#ddd"/>` : ''}
+      <text x="${cx}" y="${mini ? cy + 5 : cy + 26}" text-anchor="middle" fill="${has ? '#f2efe9' : '#777'}" font-size="${mini ? 14 : 20}" font-weight="600" font-family="Segoe UI, sans-serif">${has ? Math.round(v) + '%' : '—'}</text>
+      ${label ? `<text x="${cx}" y="${cy + 40}" text-anchor="middle" fill="#9a978f" font-size="9" letter-spacing="1">${label}</text>` : ''}
+    </svg>`;
+  }
+
+  function renderGauge(el, w, label, weekly) {
+    let reset = '<small>sem dados</small>';
+    if (w && w.resetsAt) {
+      const d = new Date(w.resetsAt);
+      const when = weekly ? `${DIAS[d.getDay()]} ${hhmm(d)}` : hhmm(d);
+      reset = `reseta ${when}<small>em ${until(w.resetsAt - Date.now())}</small>`;
+    } else if (w) reset = '<small>reset desconhecido</small>';
+    el.innerHTML = `<div class="gauge-label">${label}</div>${gaugeSVG(w?.pct)}<div class="gauge-reset">${reset}</div>`;
+  }
+
+  function sparkSVG(data) {
+    if (!data || !data.length) return '';
+    const w = 120, h = 26, max = Math.max(...data, 1);
+    const pts = data.map((v, i) => `${(i / (data.length - 1)) * w},${h - 2 - (v / max) * (h - 4)}`).join(' ');
+    return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+      <polyline points="0,${h} ${pts} ${w},${h}" fill="rgba(217,119,87,.14)" stroke="none"/>
+      <polyline points="${pts}" fill="none" stroke="#d97757" stroke-width="1.3" vector-effect="non-scaling-stroke"/>
+    </svg>`;
+  }
+
+  // ---------- sessões ----------
+  const STATUS = {
+    working: 'Trabalhando',
+    done: 'Pronto',
+    needs_input: 'Precisa de você',
+    idle: 'Ociosa',
+    stalled: 'Parada?',
+    error: 'Erro',
+  };
+  const STATUS_COLOR = { working: 'var(--ok)', done: 'var(--info)', needs_input: 'var(--warn)', idle: 'var(--faint)', stalled: 'var(--faint)', error: 'var(--crit)' };
+
+  // Opus com effort alto: selo amarelo piscando (xhigh/max pisca mais rápido)
+  function effortFlag(s) {
+    const e = (s.effort || '').toLowerCase();
+    if (!/opus/i.test(s.model || '') || !['high', 'xhigh', 'max'].includes(e)) return null;
+    return e === 'high' ? 'high' : 'ultra';
+  }
+
+  function sessionCard(s) {
+    const ctxPct = s.context?.pct ?? 0;
+    const ctxCol = ctxPct >= 80 ? 'var(--crit)' : ctxPct >= 60 ? 'var(--warn)' : heat(ctxPct * 0.6);
+    const chips = [
+      s.version ? `<span class="chip" title="Versão do Claude Code">v${esc(s.version)}</span>` : '',
+      s.model ? `<span class="chip" title="${esc(s.model)}">${esc(shortModel(s.model))}</span>` : '',
+      s.project ? `<span class="chip" title="${esc(s.cwd)}">${esc(s.project.slice(0, 22))}</span>` : '',
+      s.effort && !effortFlag(s) ? `<span class="chip" title="Effort da última resposta">effort ${esc(s.effort)}</span>` : '',
+    ].join('');
+    const flag = effortFlag(s);
+    const flagHtml = flag ? `<span class="effort-flag ${flag}" title="Opus com effort ${esc(s.effort)}: consumo alto por resposta">⚡ ${esc(s.effort.toUpperCase())}</span>` : '';
+    const advice = (s.advice || []).map((a) => `<div class="advice ${a.level}">${esc(a.text)}</div>`).join('');
+    const tip = s.lastPrompt ? `Último pedido: ${s.lastPrompt}` : s.title;
+    return `<div class="card ${s.status}" data-id="${esc(s.id)}">
+      <div class="card-top">
+        <span class="title" title="${esc(tip)}">${esc(s.title)}</span>
+        ${flagHtml}
+        <span class="status ${s.status}"><span class="dot"></span>${STATUS[s.status] || s.status}</span>
+      </div>
+      <div class="chips">${chips}</div>
+      <div class="activity" title="${esc(s.activity)}"><b>Agora:</b> ${esc(s.activity)}</div>
+      ${s.pending ? `<button class="answer-btn" data-answer="${esc(s.id)}">Responder (${s.pending})</button>` : ''}
+      <div class="meter">
+        <div class="meter-row"><span>Contexto</span><span><b>${fmtK(s.context?.used)}</b> / ${fmtK(s.context?.size)} · ${Math.round(ctxPct)}%</span></div>
+        <div class="bar"><i style="width:${clamp(ctxPct, 0, 100)}%;background:${ctxCol}"></i><span class="mark" style="left:60%"></span><span class="mark" style="left:80%"></span></div>
+      </div>
+      <div class="stats">
+        <div class="stat"><b>${fmtK(s.burnPerMin)}</b>tok/min</div>
+        <div class="stat"><b>${fmtK(s.tokens?.output)}</b>saída</div>
+        <div class="stat"><b>${fmtK(s.tokens?.total)}</b>total</div>
+        ${sparkSVG(s.sparkline)}
+      </div>
+      ${advice}
+      <div class="card-foot">
+        <span class="foot-info">${s.hooked ? (s.autoApproved ? `${s.autoApproved} autoaprovadas · ` : '') + ago(s.updated) : 'sem hook · ' + ago(s.updated)}</span>
+        <label class="switch small" title="Autoaprovar permissões desta sessão">
+          <span>autoaprovar</span>
+          <input type="checkbox" data-auto="${esc(s.id)}" ${s.autoApprove ? 'checked' : ''}><i></i>
+        </label>
+      </div>
+    </div>`;
+  }
+
+  function render() {
+    if (!state) return;
+    const { limits, sessions, config } = state;
+    document.body.classList.toggle('collapsed', !!config.collapsed);
+    document.body.classList.toggle('left', config.side === 'left');
+    $('btnPin').classList.toggle('on', !!config.alwaysOnTop);
+    $('btnPin').title = config.alwaysOnTop ? 'Sempre visível (ligado)' : 'Sempre visível (desligado)';
+    $('defaultAuto').checked = !!config.autoApprove;
+
+    renderGauge($('g5h'), limits.fiveHour, 'Sessão 5h', false);
+    renderGauge($('g7d'), limits.sevenDay, 'Semana', true);
+    const src = limits.source === 'statusline' ? 'statusline' : limits.source === 'api' ? 'API de uso' : 'sem fonte';
+    const srcTxt = limits.updated ? `fonte: ${src} · ${ago(limits.updated)}` : '';
+    const errTxt = limits.error ? `<span style="color:var(--warn)">${esc(limits.error)}</span>` : '';
+    $('source').innerHTML = `<span>${[srcTxt && esc(srcTxt), errTxt].filter(Boolean).join('<br>')}</span><a id="refresh">atualizar</a>`;
+
+    $('sessCount').textContent = sessions.length;
+    $('sessions').innerHTML = sessions.length
+      ? sessions.map(sessionCard).join('')
+      : `<div class="empty">Nenhuma sessão aberta nas últimas horas.<br>Abra o Claude Code e ela aparece aqui.</div>`;
+    $('hint').textContent = state.hooksInstalled ? '' : 'Hooks não instalados: status e perguntas ficam limitados. Rode "npm run install-hooks".';
+
+    // recolhido
+    $('m5h').innerHTML = gaugeSVG(limits.fiveHour?.pct, { size: 54, stroke: 5, mini: true }) + '5h';
+    $('m7d').innerHTML = gaugeSVG(limits.sevenDay?.pct, { size: 54, stroke: 5, mini: true }) + 'sem';
+    $('miniSessions').innerHTML = sessions.map((s) =>
+      `<div class="mini-dot ${s.status} ${effortFlag(s) ? 'eff-' + effortFlag(s) : ''}" title="${esc(s.title)} · ${STATUS[s.status] || ''}${s.effort ? ' · effort ' + esc(s.effort) : ''}" style="background:${STATUS_COLOR[s.status]}"></div>`).join('');
+
+    renderModal();
+    if (config.collapsed) requestAnimationFrame(() => api.setMiniHeight?.(Math.ceil($('panel').getBoundingClientRect().height)));
+  }
+
+  // ---------- modal ----------
+  function nextPending() {
+    return (state?.pending || []).find((p) => !dismissed.has(p.id));
+  }
+
+  function renderModal() {
+    const p = nextPending();
+    if (!p) { $('modal').classList.add('hidden'); modalId = null; return; }
+    const sess = state.sessions.find((s) => s.id === p.session_id);
+    const others = state.pending.filter((x) => x.id !== p.id && !dismissed.has(x.id)).length;
+    $('modalQueue').textContent = others ? `+${others} pedido(s) na fila` : '';
+    updateTimer(p);
+    if (modalId === p.id) return; // já aberto: não perde o que foi digitado
+    modalId = p.id;
+    $('modalSession').textContent = sess ? sess.title : (p.cwd || '');
+    $('modal').classList.remove('hidden');
+    if (p.kind === 'question') renderQuestion(p); else renderPermission(p);
+  }
+
+  function updateTimer(p) {
+    const left = p.created + (p.timeoutSec || 600) * 1000 - Date.now();
+    $('modalTimer').textContent = left > 0 ? `${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}` : '';
+  }
+
+  function renderQuestion(p) {
+    $('modalKind').textContent = 'Pergunta';
+    const qs = p.questions || [];
+    const sel = qs.map(() => new Set());
+    const other = qs.map(() => '');
+    $('modalBody').innerHTML = qs.map((q, i) => `
+      <div class="q" data-q="${i}">
+        ${q.header ? `<div class="q-head">${esc(q.header)}</div>` : ''}
+        <div class="q-text">${esc(q.question)}</div>
+        ${(q.options || []).map((o, j) => `<button class="opt" data-q="${i}" data-o="${j}"><b>${esc(o.label)}</b>${o.description ? `<span>${esc(o.description)}</span>` : ''}</button>`).join('')}
+        <input class="other" data-q="${i}" placeholder="Outra resposta…">
+      </div>`).join('');
+    $('modalActions').innerHTML = `
+      <button class="btn primary" id="mSend" disabled>Enviar resposta</button>
+      <button class="btn ghost" id="mRelease" title="Libera a pergunta para responder na janela do Claude">Responder no Claude</button>`;
+
+    const refresh = () => {
+      $('modalBody').querySelectorAll('.opt').forEach((b) => b.classList.toggle('sel', sel[b.dataset.q].has(+b.dataset.o)));
+      const ok = qs.every((_, i) => sel[i].size || other[i].trim());
+      $('mSend').disabled = !ok;
+    };
+    $('modalBody').querySelectorAll('.opt').forEach((b) => b.addEventListener('click', () => {
+      const i = +b.dataset.q, j = +b.dataset.o;
+      if (qs[i].multiSelect) { sel[i].has(j) ? sel[i].delete(j) : sel[i].add(j); }
+      else { sel[i].clear(); sel[i].add(j); other[i] = ''; $('modalBody').querySelector(`.other[data-q="${i}"]`).value = ''; }
+      refresh();
+    }));
+    $('modalBody').querySelectorAll('.other').forEach((inp) => inp.addEventListener('input', () => {
+      const i = +inp.dataset.q;
+      other[i] = inp.value;
+      if (inp.value && !qs[i].multiSelect) sel[i].clear();
+      refresh();
+    }));
+    $('mSend').addEventListener('click', () => {
+      const answers = {};
+      qs.forEach((q, i) => {
+        const labels = [...sel[i]].sort().map((j) => q.options[j].label);
+        if (other[i].trim()) labels.push(other[i].trim());
+        answers[q.question] = labels.join(', ');
+      });
+      api.answer(p.id, { action: 'answer', answers });
+      dismissed.add(p.id); modalId = null; renderModal();
+    });
+    $('mRelease').addEventListener('click', () => { api.release(p.id); dismissed.add(p.id); modalId = null; renderModal(); });
+  }
+
+  function renderPermission(p) {
+    $('modalKind').textContent = 'Aprovação';
+    const input = JSON.stringify(p.tool_input || {}, null, 2);
+    $('modalBody').innerHTML = `
+      <div class="perm-summary">${esc(p.summary || p.tool_name)}</div>
+      <pre class="tool-input">${esc(input.length > 3000 ? input.slice(0, 3000) + '\n…' : input)}</pre>
+      ${p.excludedBy ? `<div class="perm-note">Não foi autoaprovada: casou com a regra de proteção <code>${esc(p.excludedBy)}</code>.</div>` : ''}`;
+    $('modalActions').innerHTML = `
+      <button class="btn ok" id="mAllow">Aprovar</button>
+      <button class="btn danger" id="mDeny">Negar</button>
+      <button class="btn ghost" id="mRelease">Decidir no Claude</button>`;
+    const done = () => { dismissed.add(p.id); modalId = null; renderModal(); };
+    $('mAllow').addEventListener('click', () => { api.answer(p.id, { action: 'allow' }); done(); });
+    $('mDeny').addEventListener('click', () => { api.answer(p.id, { action: 'deny' }); done(); });
+    $('mRelease').addEventListener('click', () => { api.release(p.id); done(); });
+  }
+
+  // ---------- eventos ----------
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-answer]');
+    if (t) {
+      const p = state.pending.find((x) => x.session_id === t.dataset.answer);
+      if (p) { dismissed.delete(p.id); modalId = null; renderModal(); }
+    }
+    if (e.target.id === 'refresh') api.refreshUsage();
+  });
+  document.addEventListener('change', (e) => {
+    if (e.target.dataset.auto) api.setAutoApprove(e.target.dataset.auto, e.target.checked);
+    if (e.target.id === 'defaultAuto') api.setAutoApprove(null, e.target.checked);
+  });
+  $('btnPin').addEventListener('click', () => api.setPref({ alwaysOnTop: !state.config.alwaysOnTop }));
+  $('btnSide').addEventListener('click', () => api.setPref({ side: state.config.side === 'left' ? 'right' : 'left' }));
+  $('btnCollapse').addEventListener('click', () => api.setPref({ collapsed: true }));
+  $('btnExpand').addEventListener('click', () => api.setPref({ collapsed: false }));
+  $('miniSessions').addEventListener('click', () => api.setPref({ collapsed: false }));
+  $('btnHide').addEventListener('click', () => api.hide());
+
+  api.onState((s) => {
+    // pedidos que sumiram (respondidos no Claude ou expirados) saem da lista de dispensados
+    const ids = new Set(s.pending.map((p) => p.id));
+    for (const id of [...dismissed]) if (!ids.has(id)) dismissed.delete(id);
+    state = s;
+    render();
+  });
+  api.onPrefs?.((p) => { if (state) { state.config = { ...state.config, ...p }; render(); } });
+  api.getState().then((s) => { if (s && !state) { state = s; render(); } });
+  setInterval(() => { const p = nextPending(); if (p) updateTimer(p); }, 1000);
+
+  // ---------- simulação para abrir no navegador sem Electron ----------
+  function createMock() {
+    const listeners = [];
+    const now = Date.now();
+    const spark = (base) => Array.from({ length: 30 }, (_, i) => Math.max(0, Math.round(base * (0.4 + Math.sin(i / 3) * 0.3 + Math.random() * 0.5))));
+    const mk = (o) => ({ hooked: true, autoApprove: true, autoApproved: 0, compactions: 0, advice: [], pending: 0, tokens: { output: 0, total: 0 }, sparkline: [], ...o });
+    const s = {
+      now,
+      limits: {
+        source: 'api', updated: now - 40000, error: null,
+        fiveHour: { pct: 63, resetsAt: now + 2 * 3600000 + 12 * 60000 },
+        sevenDay: { pct: 31, resetsAt: now + 3 * 86400000 + 5 * 3600000 },
+      },
+      hooksInstalled: true,
+      config: { alwaysOnTop: true, side: 'right', collapsed: false, autoApprove: true },
+      pending: [{
+        id: 'p1', kind: 'question', session_id: 's2', created: now, timeoutSec: 600,
+        questions: [{
+          header: 'Ambiente', question: 'Em qual ambiente rodo os testes?', multiSelect: false,
+          options: [
+            { label: 'Local (Recomendado)', description: 'Banco de testes na sua máquina' },
+            { label: 'Homologação', description: 'Ambiente compartilhado com o time' },
+          ],
+        }],
+      }],
+      sessions: [
+        mk({ id: 's2', title: 'Ajuste no cálculo de comissão', project: 'api-vendas', cwd: 'C:/projetos/api-vendas', version: '2.1.335', model: 'claude-opus-5-5', status: 'needs_input', effort: 'high', activity: 'Pergunta esperando sua resposta', pending: 1, updated: now - 5000, context: { used: 92000, size: 200000, pct: 46 }, burnPerMin: 8200, tokens: { output: 41000, total: 1850000 }, sparkline: spark(9000), autoApproved: 14 }),
+        mk({ id: 's1', title: 'Monitor discreto de consumo de tokens', project: 'scratch', cwd: 'C:/scratch', version: '2.1.335', model: 'claude-opus-5-5', status: 'working', effort: 'xhigh', activity: 'Escrevendo renderer/app.js', updated: now - 2000, context: { used: 151000, size: 200000, pct: 75.5 }, burnPerMin: 71000, tokens: { output: 98000, total: 4300000 }, sparkline: spark(60000), autoApproved: 37,
+          advice: [
+            { level: 'warn', text: 'Contexto em 76%: se mudou de assunto, um /clear economiza tokens.' },
+            { level: 'crit', text: 'Consumo alto: 71k tokens/min nos últimos 5 min. Avalie um /clear ou dividir a tarefa.' },
+          ] }),
+        mk({ id: 's3', title: 'Revisar documentação', project: 'docs', cwd: 'C:/docs', version: '2.1.330', model: 'claude-sonnet-5-5', status: 'done', effort: 'medium', activity: 'Pronto: esperando seu próximo pedido', updated: now - 7 * 60000, context: { used: 38000, size: 200000, pct: 19 }, burnPerMin: 0, tokens: { output: 12000, total: 420000 }, sparkline: spark(2000).map((v, i) => (i > 22 ? 0 : v)), autoApprove: false }),
+      ],
+    };
+    const emit = () => listeners.forEach((cb) => cb(JSON.parse(JSON.stringify(s))));
+    setTimeout(emit, 50);
+    setInterval(() => { s.now = Date.now(); emit(); }, 2000);
+    return {
+      onState: (cb) => listeners.push(cb),
+      getState: async () => null,
+      setPref: async (p) => { Object.assign(s.config, p); emit(); },
+      setAutoApprove: async (id, v) => { if (id) s.sessions.find((x) => x.id === id).autoApprove = v; else s.config.autoApprove = v; emit(); },
+      answer: async (id, payload) => {
+        console.log('resposta', id, payload);
+        s.pending = s.pending.filter((p) => p.id !== id);
+        const x = s.sessions.find((y) => y.id === 's2'); x.status = 'working'; x.pending = 0; x.activity = 'Resposta enviada pelo monitor';
+        emit();
+      },
+      release: async (id) => { s.pending = s.pending.filter((p) => p.id !== id); emit(); },
+      refreshUsage: async () => {},
+      openPath: async () => {},
+      hide: async () => {},
+    };
+  }
+})();

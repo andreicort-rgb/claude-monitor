@@ -1,0 +1,71 @@
+{
+  "name": "claude-monitor",
+  "version": "0.1.0",
+  "description": "Painel lateral discreto de consumo de tokens e sessões do Claude Code",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "install-hooks": "node scripts/install-hooks.js",
+    "uninstall-hooks": "node scripts/uninstall-hooks.js",
+    "snapshot": "node -e \"require('./lib/collector').collect().then(s=>console.log(JSON.stringify(s,null,2)))\"",
+    "setup": "powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1",
+    "setup:remove": "powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1 -Uninstall",
+    "dist": "node lib/icon.js && electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^39.0.0",
+    "electron-builder": "^26.18.0"
+  },
+  "allowScripts": {
+    "electron@39.8.10": true
+  },
+  "productName": "Claude Monitor",
+  "author": "andrei.cort",
+  "build": {
+    "appId": "local.claude-monitor",
+    "productName": "Claude Monitor",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "renderer/**",
+      "lib/**",
+      "hooks/**",
+      "scripts/**",
+      "assets/**"
+    ],
+    "asarUnpack": [
+      "hooks/**",
+      "lib/**",
+      "scripts/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Claude Monitor",
+      "runAfterFinish": true,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "include": "build/installer.nsh",
+      "artifactName": "ClaudeMonitor-Setup-${version}.exe"
+    }
+  }
+}

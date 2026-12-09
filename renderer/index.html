@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Claude Monitor</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="panel" class="panel">
+    <!-- Modo expandido -->
+    <section id="full">
+      <header class="head">
+        <div class="brand"><span class="logo"></span>Claude Monitor</div>
+        <div class="head-actions">
+          <button id="btnPin" class="icon" title="Sempre visível">
+            <svg viewBox="0 0 16 16"><path d="M9.8 1.5 14.5 6.2l-1.4.4-2.6 2.6.2 3.1-1.2 1.2-2.6-2.6L3 14.8l-.8-.8 3.9-3.9-2.6-2.6 1.2-1.2 3.1.2 2.6-2.6z"/></svg>
+          </button>
+          <button id="btnSide" class="icon" title="Trocar de lado">
+            <svg viewBox="0 0 16 16"><path d="M2 5h9l-2.5-2.5L9.6 1.4 14 5.8l-4.4 4.4-1.1-1.1L11 6.6H2zm12 6H5l2.5 2.5-1.1 1.1L2 10.2l4.4-4.4 1.1 1.1L5 9.4h9z"/></svg>
+          </button>
+          <button id="btnCollapse" class="icon" title="Recolher">
+            <svg viewBox="0 0 16 16"><path d="M6 2.5 11.5 8 6 13.5l-1.2-1.2L9.1 8 4.8 3.7z"/></svg>
+          </button>
+          <button id="btnHide" class="icon" title="Esconder (fica na bandeja)">
+            <svg viewBox="0 0 16 16"><path d="M3 7.2h10v1.6H3z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="gauges">
+        <div class="gauge-box" id="g5h"></div>
+        <div class="gauge-box" id="g7d"></div>
+      </div>
+      <div class="source" id="source"></div>
+
+      <div class="section-title">
+        <span>Sessões abertas <b id="sessCount">0</b></span>
+        <label class="switch small" title="Autoaprovar em sessões novas">
+          <span>auto padrão</span>
+          <input type="checkbox" id="defaultAuto"><i></i>
+        </label>
+      </div>
+      <div id="sessions" class="sessions"></div>
+      <div id="hint" class="hint"></div>
+    </section>
+
+    <!-- Modo recolhido -->
+    <section id="mini" class="mini">
+      <button id="btnExpand" class="icon" title="Expandir">
+        <svg viewBox="0 0 16 16"><path d="M10 2.5 4.5 8l5.5 5.5 1.2-1.2L6.9 8l4.3-4.3z"/></svg>
+      </button>
+      <div class="mini-gauge" id="m5h"></div>
+      <div class="mini-gauge" id="m7d"></div>
+      <div class="mini-sessions" id="miniSessions"></div>
+    </section>
+  </div>
+
+  <!-- Modal de pergunta / aprovação -->
+  <div id="modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <span id="modalKind" class="chip"></span>
+        <span id="modalSession" class="modal-session"></span>
+        <span id="modalTimer" class="modal-timer"></span>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+      <div id="modalActions" class="modal-actions"></div>
+      <div id="modalQueue" class="modal-queue"></div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
