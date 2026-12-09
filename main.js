@@ -1,5 +1,5 @@
 // Claude Monitor: painel lateral discreto de consumo de tokens e sessões do Claude Code.
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, Notification, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, Notification, shell, dialog, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { makePng } = require('./lib/icon');
@@ -284,6 +284,24 @@ ipcMain.handle('set-auto-approve', (_e, { sessionId, value }) => {
   else cfg = S.saveConfig({ autoApprove: !!value });
   tick();
   return true;
+});
+// /compact e /clear: não há API para executar um comando numa sessão aberta.
+// No VS Code, o link da extensão abre a sessão com o comando já digitado (falta só o Enter).
+// Nos outros clientes, o comando vai para a área de transferência.
+const SESSION_COMMANDS = new Set(['/compact', '/clear']);
+ipcMain.handle('session-command', async (_e, { sessionId, command, entrypoint }) => {
+  if (!SESSION_COMMANDS.has(command) || !/^[0-9a-f-]{36}$/i.test(String(sessionId))) return { ok: false };
+  if (/vscode/i.test(entrypoint || '')) {
+    const url = `vscode://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}&prompt=${encodeURIComponent(command)}`;
+    try {
+      await shell.openExternal(url);
+      return { ok: true, mode: 'vscode' };
+    } catch (e) {
+      console.error('vscode link', e.message);
+    }
+  }
+  clipboard.writeText(command);
+  return { ok: true, mode: 'clipboard' };
 });
 ipcMain.handle('dismiss-session', (_e, sessionId) => {
   // grava direto para poder limpar entradas antigas (o merge da config não apaga chaves)

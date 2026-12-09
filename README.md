@@ -10,6 +10,7 @@ Painel lateral discreto (Electron) para acompanhar o consumo do Claude Code.
   - o que o Claude está fazendo agora, versão do Claude Code e modelo;
   - contexto usado (barra com marcas em 60% e 80%), tokens/min dos últimos 5 min, saída, total e gráfico dos últimos 30 min;
   - dicas e alertas: contexto alto, consumo desenfreado, sessão já compactada várias vezes (sugere `/compact`, `/clear` ou sessão nova);
+  - botões **/compact** e **/clear**: em sessões do VS Code abrem a sessão com o comando já digitado (só apertar Enter); no app desktop e no terminal copiam o comando para colar (não há como executar um comando numa sessão aberta de fora dela);
   - **×** para fechar o card (ele volta se a sessão receber um pedido novo);
   - chave **autoaprovar** por sessão (ligada por padrão; a chave "auto padrão" vale para sessões novas).
 - **Modal de perguntas**: quando o Claude usa uma pergunta de múltipla escolha, ela aparece no painel e você responde ali. "Responder no Claude" devolve a pergunta para a janela do Claude.

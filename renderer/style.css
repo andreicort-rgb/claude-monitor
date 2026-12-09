@@ -225,3 +225,20 @@ pre.tool-input {
   width: 18px; height: 18px; border-radius: 5px; font-size: 15px; line-height: 16px; padding: 0; flex: none;
 }
 .card-close:hover { background: rgba(255,255,255,.1); color: var(--text); }
+
+/* /compact e /clear */
+.cmd-row { display: flex; align-items: center; gap: 6px; }
+.cmd {
+  border: 1px solid var(--line); background: rgba(255,255,255,.04); color: var(--muted);
+  font: inherit; font-size: 11px; padding: 3px 8px; border-radius: 7px; cursor: pointer;
+}
+.cmd:hover { color: var(--text); background: rgba(255,255,255,.1); }
+.cmd.hot { color: #f3cf86; border-color: rgba(240,180,60,.45); background: rgba(240,180,60,.10); }
+.cmd-where { font-size: 10px; color: var(--faint); margin-left: auto; }
+#toast {
+  position: fixed; left: 10px; right: 10px; bottom: 12px; z-index: 20;
+  background: #2a2b31; border: 1px solid var(--line); color: var(--text); border-radius: 9px;
+  padding: 8px 10px; font-size: 11.5px; box-shadow: 0 6px 20px rgba(0,0,0,.5);
+  opacity: 0; transform: translateY(8px); transition: opacity .2s, transform .2s; pointer-events: none;
+}
+#toast.show { opacity: 1; transform: none; }

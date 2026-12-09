@@ -110,6 +110,28 @@
     return e === 'high' ? 'high' : 'ultra';
   }
 
+  // Botões /compact e /clear (no VS Code abrem a sessão com o comando digitado; nos outros, copiam)
+  function cmdButtons(s) {
+    const vs = /vscode/i.test(s.entrypoint || '');
+    const how = vs ? 'Abre a sessão no VS Code com o comando digitado (aperte Enter)' : 'Copia o comando para colar na sessão';
+    const hot = (s.context?.pct || 0) >= 60 ? ' hot' : '';
+    return `<div class="cmd-row">
+      <button class="cmd${hot}" data-cmd="/compact" data-sid="${esc(s.id)}" data-ep="${esc(s.entrypoint || '')}" title="/compact: resume a conversa e libera contexto, mantendo o fio da tarefa. ${how}">⇣ /compact</button>
+      <button class="cmd${hot}" data-cmd="/clear" data-sid="${esc(s.id)}" data-ep="${esc(s.entrypoint || '')}" title="/clear: começa do zero nesta sessão (o histórico some do contexto). ${how}">⟲ /clear</button>
+      <span class="cmd-where">${vs ? 'VS Code' : 'copiar'}</span>
+    </div>`;
+  }
+
+  let toastTimer = null;
+  function toast(msg) {
+    let el = document.getElementById('toast');
+    if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el); }
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 3500);
+  }
+
   function sessionCard(s) {
     const ctxPct = s.context?.pct ?? 0;
     const ctxCol = ctxPct >= 80 ? 'var(--crit)' : ctxPct >= 60 ? 'var(--warn)' : heat(ctxPct * 0.6);
@@ -144,6 +166,7 @@
         ${sparkSVG(s.sparkline)}
       </div>
       ${advice}
+      ${cmdButtons(s)}
       <div class="card-foot">
         <span class="foot-info">${s.hooked ? (s.autoApproved ? `${s.autoApproved} autoaprovadas · ` : '') + ago(s.updated) : 'sem hook · ' + ago(s.updated)}</span>
         <label class="switch small" title="Autoaprovar permissões desta sessão">
@@ -281,6 +304,15 @@
       if (p) { dismissed.delete(p.id); modalId = null; renderModal(); }
     }
     if (e.target.id === 'refresh') api.refreshUsage();
+    const cmd = e.target.closest('[data-cmd]');
+    if (cmd) {
+      const { cmd: command, sid, ep } = cmd.dataset;
+      api.sessionCommand(sid, command, ep).then((r) => {
+        if (!r?.ok) toast('Não deu para enviar o comando');
+        else if (r.mode === 'vscode') toast(`Abrindo no VS Code com ${command} digitado: aperte Enter lá`);
+        else toast(`${command} copiado: cole na sessão e aperte Enter`);
+      });
+    }
     const c = e.target.closest('[data-close]');
     if (c) {
       c.closest('.card')?.remove(); // some na hora; o próximo estado já vem sem ela
@@ -347,8 +379,8 @@
         }],
       }],
       sessions: [
-        mk({ id: 's2', title: 'Ajuste no cálculo de comissão', project: 'api-vendas', cwd: 'C:/projetos/api-vendas', version: '2.1.335', model: 'claude-opus-5-5', status: 'needs_input', effort: 'high', activity: 'Pergunta esperando sua resposta', pending: 1, updated: now - 5000, context: { used: 92000, size: 200000, pct: 46 }, burnPerMin: 8200, tokens: { output: 41000, total: 1850000 }, sparkline: spark(9000), autoApproved: 14 }),
-        mk({ id: 's1', title: 'Monitor discreto de consumo de tokens', project: 'scratch', cwd: 'C:/scratch', version: '2.1.335', model: 'claude-opus-5-5', status: 'working', effort: 'xhigh', activity: 'Escrevendo renderer/app.js', updated: now - 2000, context: { used: 151000, size: 200000, pct: 75.5 }, burnPerMin: 71000, tokens: { output: 98000, total: 4300000 }, sparkline: spark(60000), autoApproved: 37,
+        mk({ id: 's2', entrypoint: 'claude-vscode', title: 'Ajuste no cálculo de comissão', project: 'api-vendas', cwd: 'C:/projetos/api-vendas', version: '2.1.335', model: 'claude-opus-5-5', status: 'needs_input', effort: 'high', activity: 'Pergunta esperando sua resposta', pending: 1, updated: now - 5000, context: { used: 92000, size: 200000, pct: 46 }, burnPerMin: 8200, tokens: { output: 41000, total: 1850000 }, sparkline: spark(9000), autoApproved: 14 }),
+        mk({ id: 's1', entrypoint: 'claude-desktop', title: 'Monitor discreto de consumo de tokens', project: 'scratch', cwd: 'C:/scratch', version: '2.1.335', model: 'claude-opus-5-5', status: 'working', effort: 'xhigh', activity: 'Escrevendo renderer/app.js', updated: now - 2000, context: { used: 151000, size: 200000, pct: 75.5 }, burnPerMin: 71000, tokens: { output: 98000, total: 4300000 }, sparkline: spark(60000), autoApproved: 37,
           advice: [
             { level: 'warn', text: 'Contexto em 76%: se mudou de assunto, um /clear economiza tokens.' },
             { level: 'crit', text: 'Consumo alto: 71k tokens/min nos últimos 5 min. Avalie um /clear ou dividir a tarefa.' },
@@ -363,6 +395,7 @@
       onState: (cb) => listeners.push(cb),
       getState: async () => null,
       setPref: async (p) => { Object.assign(s.config, p); emit(); },
+      sessionCommand: async (id, command, ep) => ({ ok: true, mode: /vscode/.test(ep) ? 'vscode' : 'clipboard' }),
       dismissSession: async (id) => { s.sessions = s.sessions.filter((x) => x.id !== id); emit(); },
       setAutoApprove: async (id, v) => { if (id) s.sessions.find((x) => x.id === id).autoApprove = v; else s.config.autoApprove = v; emit(); },
       answer: async (id, payload) => {
