@@ -168,6 +168,13 @@ function buildTrayMenu() {
     { label: 'Lado esquerdo', type: 'checkbox', checked: cfg.side === 'left', click: () => setPref({ side: cfg.side === 'left' ? 'right' : 'left' }) },
     { label: 'Recolhido', type: 'checkbox', checked: !!cfg.collapsed, click: () => setPref({ collapsed: !cfg.collapsed }) },
     { label: 'Iniciar com o Windows', type: 'checkbox', checked: startupEnabled(), click: () => setStartup(!startupEnabled()) },
+    {
+      label: 'Janela de contexto',
+      submenu: [[200000, '200k'], [400000, '400k'], [1000000, '1M'], [0, 'Automático (200k → 1M)']].map(([v, label]) => ({
+        label, type: 'radio', checked: (cfg.contextWindow || 0) === v,
+        click: () => { cfg = S.saveConfig({ contextWindow: v }); tray.setContextMenu(buildTrayMenu()); scheduleTick(0); },
+      })),
+    },
     { type: 'separator' },
     hooksMenuItem(),
     { type: 'separator' },

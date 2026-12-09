@@ -91,9 +91,12 @@ Se o monitor estiver fechado, nada muda: as perguntas e aprovações seguem o fl
   "permissionTimeoutSec": 300,
   "usageApi": true,
   "activeWindowMin": 240,
+  "contextWindow": 400000,
   "alerts": { "notify": true, "contextWarnPct": 60, "contextCritPct": 80, "burnTokensPerMin": 60000, "limitWarnPct": 80 }
 }
 ```
+
+A barra de contexto usa uma janela fixa de 400k (`contextWindow`). Para trocar: menu do ícone na bandeja → **Janela de contexto** (200k, 400k, 1M ou Automático). Com `0`, o monitor volta ao automático: 200k, trocando para 1M quando o uso passa de 200k.
 
 ## Convivência com Clawd e BurnClaw
 
