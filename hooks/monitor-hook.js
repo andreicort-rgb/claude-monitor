@@ -160,9 +160,13 @@ async function main() {
     case 'PostToolUseFailure':
       updateSession(input, { status: STATUS.working, activity: `Analisando: ${describeTool(input.tool_name, input.tool_input)}` });
       break;
-    case 'SubagentStop':
-      updateSession(input, { status: STATUS.working, activity: 'Subagente terminou, retomando' });
+    case 'SubagentStop': {
+      // O app também dispara SubagentStop de agentes internos logo depois do Stop:
+      // não muda o status, só o texto se a sessão ainda está trabalhando.
+      const cur = S.readJSON(path.join(S.DIRS.sessions, `${S.safeId(input.session_id)}.json`), {});
+      updateSession(input, cur.status === STATUS.working ? { activity: 'Subagente terminou, retomando' } : {});
       break;
+    }
     case 'PreCompact':
       updateSession(input, { status: STATUS.working, activity: 'Compactando o contexto…' });
       break;
