@@ -248,7 +248,9 @@
       const top = $('panel').getBoundingClientRect().top;
       const cards = [...document.querySelectorAll('#sessions .card, #sessions .empty')];
       const tallest = Math.max(0, ...cards.map((c) => c.scrollHeight + 2));
-      const right = $('sessions').getBoundingClientRect().top - top + tallest + 14;
+      const sb = $('sessions');
+      const bar = sb.scrollWidth > sb.clientWidth + 1 ? 10 : 0; // espaço da barra de rolagem
+      const right = sb.getBoundingClientRect().top - top + tallest + 14 + bar;
       const leftEl = $('hint').textContent ? $('hint') : $('source');
       const left = leftEl.getBoundingClientRect().bottom - top + 10;
       // largura: até o fim do último card (com a rolagem, se houver)
@@ -492,6 +494,21 @@
     press = null;
   };
   document.addEventListener('pointerup', endDrag);
+  // auto-ocultar não fecha enquanto o botão do mouse estiver apertado no painel
+  document.addEventListener('pointerdown', () => api.pointerHeld?.(true), true);
+  window.addEventListener('pointerup', () => api.pointerHeld?.(false), true);
+  window.addEventListener('blur', () => api.pointerHeld?.(false));
+  // Topo: a roda do mouse rola os cards na horizontal
+  $('sessions').addEventListener('wheel', (e) => {
+    if (state?.config?.side !== 'top' || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    const box = $('sessions');
+    if (box.scrollWidth <= box.clientWidth) return;
+    // dentro de um card que rola na vertical, deixa rolar o card
+    const card = e.target.closest('.card');
+    if (card && card.scrollHeight > card.clientHeight + 1) return;
+    box.scrollLeft += e.deltaY;
+    e.preventDefault();
+  }, { passive: false });
   document.addEventListener('pointercancel', endDrag);
   // depois de arrastar, o clique que termina o arrasto não abre o painel
   document.addEventListener('click', (e) => { if (dragged) { dragged = false; e.stopPropagation(); e.preventDefault(); } }, true);

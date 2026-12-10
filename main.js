@@ -222,6 +222,8 @@ function stopDrag() {
 let hoverTimer = null;
 let insideSince = 0;
 let outsideSince = 0;
+let pointerHeld = 0; // quando o botão do mouse foi apertado dentro do painel (0 = solto)
+ipcMain.on('pointer-held', (_e, on) => { pointerHeld = on ? Date.now() : 0; });
 function setupAutoHide() {
   clearInterval(hoverTimer); hoverTimer = null;
   if (!autoHideOn()) { peeking = false; return; }
@@ -229,11 +231,15 @@ function setupAutoHide() {
     if (!win || win.isDestroyed() || !win.isVisible() || animTimer || drag) return;
     const p = screen.getCursorScreenPoint();
     const b = win.getBounds();
-    const inside = p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
+    // aberto, tolera uns pixels fora da borda (barra de rolagem fica bem no limite)
+    const m = peeking ? 18 : 0;
+    const inside = p.x >= b.x - m && p.x < b.x + b.width + m && p.y >= b.y - m && p.y < b.y + b.height + m;
     const now = Date.now();
     if (inside) { outsideSince = 0; insideSince = insideSince || now; } else { insideSince = 0; outsideSince = outsideSince || now; }
     if (!peeking && inside && now - insideSince >= 60) peek(true);
-    const hold = (lastState?.pending?.length || 0) > 0;
+    // botão do mouse apertado no painel (ex.: arrastando a barra de rolagem) segura aberto
+    if (pointerHeld && now - pointerHeld > 15000) pointerHeld = 0;
+    const hold = (lastState?.pending?.length || 0) > 0 || !!pointerHeld;
     if (peeking && !inside && !hold && now - outsideSince >= 300) peek(false);
   }, 40);
 }
