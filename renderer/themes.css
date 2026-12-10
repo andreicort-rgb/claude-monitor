@@ -1,0 +1,39 @@
+/* Temas do Claude Monitor: o painel e a janela de configurações usam as mesmas variáveis.
+   --bg é o fundo do painel (translúcido); --bg-solid, o da janela de configurações. */
+:root, body[data-theme="black"] {
+  --bg: rgba(8, 8, 10, 0.94); --bg-solid: #0e0e11;
+  --bg-card: rgba(255, 255, 255, 0.04); --bg-card-hi: rgba(255, 255, 255, 0.075);
+  --line: rgba(255, 255, 255, 0.08); --track: rgba(255, 255, 255, 0.08); --tick: rgba(255, 255, 255, 0.3);
+  --text: #ecebe7; --muted: #9a978f; --faint: #67645e; --accent: #d97757;
+  --modal-bg: #18181c; --toast-bg: #242429; --input-bg: rgba(0, 0, 0, 0.3);
+}
+body[data-theme="graphite"] {
+  --bg: rgba(34, 36, 40, 0.94); --bg-solid: #26282d; --modal-bg: #2c2e33; --toast-bg: #35373d;
+  --accent: #a3b1c6; --muted: #a2a4a8; --faint: #6f7277;
+}
+body[data-theme="midnight"] {
+  --bg: rgba(11, 17, 34, 0.94); --bg-solid: #0f1628; --modal-bg: #141d33; --toast-bg: #1b2540;
+  --accent: #5b9cf0; --muted: #94a0b8; --faint: #5f6a82;
+}
+body[data-theme="amethyst"] {
+  --bg: rgba(22, 14, 34, 0.94); --bg-solid: #1b1229; --modal-bg: #221733; --toast-bg: #2b1e40;
+  --accent: #a78bfa; --muted: #a79bb8; --faint: #6e6482;
+}
+body[data-theme="forest"] {
+  --bg: rgba(10, 24, 18, 0.94); --bg-solid: #0f1d17; --modal-bg: #13251d; --toast-bg: #1a3026;
+  --accent: #4cc38a; --muted: #93aa9f; --faint: #5d7368;
+}
+body[data-theme="wine"] {
+  --bg: rgba(30, 10, 16, 0.94); --bg-solid: #241016; --modal-bg: #2d141c; --toast-bg: #391a24;
+  --accent: #e0607e; --muted: #b39aa1; --faint: #7a626a;
+}
+body[data-theme="ocean"] {
+  --bg: rgba(7, 24, 30, 0.94); --bg-solid: #0b1e25; --modal-bg: #0f2730; --toast-bg: #15323d;
+  --accent: #2ec4c4; --muted: #8fadb3; --faint: #5a767c;
+}
+body[data-theme="light"] {
+  --bg: rgba(246, 245, 241, 0.96); --bg-solid: #f4f3ef; --modal-bg: #ffffff; --toast-bg: #ffffff;
+  --bg-card: rgba(0, 0, 0, 0.035); --bg-card-hi: rgba(0, 0, 0, 0.07);
+  --line: rgba(0, 0, 0, 0.1); --track: rgba(0, 0, 0, 0.09); --tick: rgba(0, 0, 0, 0.3);
+  --text: #1f1e1b; --muted: #5f5c56; --faint: #8e8a83; --accent: #c45a38; --input-bg: rgba(255, 255, 255, 0.8);
+}

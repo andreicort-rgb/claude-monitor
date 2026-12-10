@@ -15,7 +15,7 @@ const HOOKS_DIR = app.isPackaged
   : path.join(__dirname, 'hooks');
 
 const WIDTH = 330;
-const WIDTH_COLLAPSED = 70;
+const WIDTH_COLLAPSED = 62;
 const POLL_MS = 2000;
 
 let win = null;
@@ -50,6 +50,12 @@ function clampTo(wa, b) {
   b.y = Math.round(Math.min(Math.max(b.y, wa.y), wa.y + wa.height - b.height));
   return b;
 }
+// Monitor da janela grudada: o escolhido (cfg.displayId) ou o principal
+function disp() {
+  return screen.getAllDisplays().find((d) => d.id === cfg.displayId) || screen.getPrimaryDisplay();
+}
+// Onde o mini fica ao longo da borda (0 = início, 1 = fim; padrão no meio)
+function along() { const a = Number(cfg.edgeAlong); return Number.isFinite(a) ? Math.min(1, Math.max(0, a)) : 0.5; }
 function workAreaAt(p) { return (p ? screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }) : screen.getPrimaryDisplay()).workArea; }
 
 function miniSize(wa) {
@@ -67,11 +73,11 @@ function fullSize(wa) {
 
 // mini grudado: na lateral, centralizado na vertical; no topo, centralizado na horizontal
 function snappedMini() {
-  const wa = screen.getPrimaryDisplay().workArea;
+  const wa = disp().workArea;
   const { width, height } = miniSize(wa);
-  if (isTop()) return { x: Math.round(wa.x + (wa.width - width) / 2), y: wa.y, width, height };
+  if (isTop()) return clampTo(wa, { x: wa.x + along() * wa.width - width / 2, y: wa.y, width, height });
   const x = cfg.side === 'left' ? wa.x : wa.x + wa.width - width;
-  return { x, y: Math.round(wa.y + (wa.height - height) / 2), width, height };
+  return clampTo(wa, { x, y: wa.y + along() * wa.height - height / 2, width, height });
 }
 function miniBounds() {
   if (cfg.snapEdges || !cfg.miniPos) return snappedMini();
@@ -80,9 +86,9 @@ function miniBounds() {
 }
 function fullBounds() {
   if (cfg.snapEdges) {
-    const wa = screen.getPrimaryDisplay().workArea;
+    const wa = disp().workArea;
     const { width, height } = fullSize(wa);
-    if (isTop()) return { x: Math.round(wa.x + (wa.width - width) / 2), y: wa.y, width, height };
+    if (isTop()) return clampTo(wa, { x: wa.x + along() * wa.width - width / 2, y: wa.y, width, height });
     return { x: cfg.side === 'left' ? wa.x : wa.x + wa.width - width, y: wa.y, width, height };
   }
   if (!cfg.pos) {
@@ -124,14 +130,15 @@ function animateTo(target, ms, done) {
 function sendPrefs() {
   win.webContents.send('prefs', {
     alwaysOnTop: cfg.alwaysOnTop, side: cfg.side, collapsed: effCollapsed(),
-    autoHide: autoHideOn(), snapEdges: cfg.snapEdges,
+    autoHide: autoHideOn(), snapEdges: cfg.snapEdges, theme: cfg.theme, cards: cfg.cards,
   });
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('theme', cfg.theme);
 }
 
 function applyWindowPrefs() {
   if (!win) return;
   clearInterval(animTimer); animTimer = null;
-  win.setMovable(!cfg.snapEdges);
+  win.setMovable(false); // o arrasto é do próprio monitor (ver drag-start)
   placeWindow(bounds());
   win.setAlwaysOnTop(!!cfg.alwaysOnTop, 'floating');
   sendPrefs();
@@ -140,7 +147,7 @@ function applyWindowPrefs() {
 
 // Painel grudado desliza para fora da borda (lateral ou topo)
 function offEdge(b) {
-  if (isTop()) return { ...b, y: b.y - (b.height - miniSize(screen.getPrimaryDisplay().workArea).height) };
+  if (isTop()) return { ...b, y: b.y - (b.height - miniSize(disp().workArea).height) };
   const d = b.width - WIDTH_COLLAPSED;
   return { ...b, x: cfg.side === 'left' ? b.x - d : b.x + d };
 }
@@ -157,6 +164,55 @@ function peek(open) {
   }
 }
 
+// ---------- arrastar ----------
+// Grudado: o mini desliza pela borda e pode ir para outro monitor (gruda na borda dele);
+// o painel lateral só troca de monitor. Solto: vai para qualquer lugar, em qualquer monitor.
+let drag = null;
+function startDrag(ox, oy) {
+  if (!win || drag) return;
+  clearInterval(animTimer); animTimer = null;
+  const b = win.getBounds();
+  drag = { ox: Math.round(ox), oy: Math.round(oy), w: b.width, h: b.height, last: null };
+  drag.timer = setInterval(dragStep, 12);
+}
+function dragTarget() {
+  const p = screen.getCursorScreenPoint();
+  const d = screen.getDisplayNearestPoint(p);
+  const wa = d.workArea;
+  const collapsed = effCollapsed();
+  if (!cfg.snapEdges) return { d, b: { x: p.x - drag.ox, y: p.y - drag.oy, width: drag.w, height: drag.h } };
+  const sz = collapsed ? miniSize(wa) : fullSize(wa);
+  if (isTop()) return { d, b: clampTo(wa, { x: p.x - drag.ox, y: wa.y, ...sz }) };
+  const x = cfg.side === 'left' ? wa.x : wa.x + wa.width - sz.width;
+  const y = collapsed ? p.y - drag.oy : wa.y;
+  return { d, b: clampTo(wa, { x, y, ...sz }) };
+}
+function dragStep() {
+  if (!drag || !win || win.isDestroyed()) return stopDrag();
+  const { b } = dragTarget();
+  const k = `${b.x},${b.y},${b.width},${b.height}`;
+  if (k !== drag.last) { drag.last = k; placeWindow(b); }
+}
+function stopDrag() {
+  if (!drag) return;
+  clearInterval(drag.timer);
+  const { d, b } = dragTarget();
+  drag = null;
+  if (!win || win.isDestroyed()) return;
+  if (cfg.snapEdges) {
+    const wa = d.workArea;
+    const a = isTop() ? (b.x + b.width / 2 - wa.x) / wa.width : (b.y + b.height / 2 - wa.y) / wa.height;
+    const patch = { displayId: d.id };
+    if (effCollapsed() || isTop()) patch.edgeAlong = Math.round(Math.min(1, Math.max(0, a)) * 1000) / 1000;
+    cfg = S.saveConfig(patch);
+    placeWindow(bounds());
+  } else {
+    cfg = S.saveConfig(effCollapsed() ? { miniPos: { x: b.x, y: b.y } } : { pos: { x: b.x, y: b.y } });
+  }
+  if (tray) tray.setContextMenu(buildTrayMenu());
+  notifySettings();
+}
+
 // Mouse em cima abre; fora por um instante fecha (pedido pendente segura aberto)
 let hoverTimer = null;
 let insideSince = 0;
@@ -165,7 +221,7 @@ function setupAutoHide() {
   clearInterval(hoverTimer); hoverTimer = null;
   if (!autoHideOn()) { peeking = false; return; }
   hoverTimer = setInterval(() => {
-    if (!win || win.isDestroyed() || !win.isVisible() || animTimer) return;
+    if (!win || win.isDestroyed() || !win.isVisible() || animTimer || drag) return;
     const p = screen.getCursorScreenPoint();
     const b = win.getBounds();
     const inside = p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
@@ -183,7 +239,7 @@ function createWindow() {
     frame: false,
     transparent: true,
     resizable: false,
-    movable: !cfg.snapEdges,
+    movable: false,
     minimizable: true,
     maximizable: false,
     skipTaskbar: true,
@@ -358,6 +414,7 @@ function buildTrayMenu() {
     { label: 'Recolhido', type: 'checkbox', checked: !!cfg.collapsed, enabled: !autoHideOn(), click: () => setPref({ collapsed: !cfg.collapsed }) },
     { label: 'Ocultar automaticamente (abre com o mouse)', type: 'checkbox', checked: autoHideOn(), enabled: !!cfg.snapEdges, click: () => setPref({ autoHide: !cfg.autoHide }) },
     { label: 'Grudar nas bordas', type: 'checkbox', checked: !!cfg.snapEdges, click: () => setPref({ snapEdges: !cfg.snapEdges }) },
+    { label: 'Monitor', submenu: displayList().map((m) => ({ label: m.label, type: 'radio', checked: m.id === disp().id, click: () => setPref({ displayId: m.id }) })) },
     { label: 'Iniciar com o Windows', type: 'checkbox', checked: startupEnabled(), click: () => setStartup(!startupEnabled()) },
     {
       label: 'Janela de contexto',
@@ -374,7 +431,17 @@ function buildTrayMenu() {
   ]);
 }
 
+function displayList() {
+  const prim = screen.getPrimaryDisplay().id;
+  return screen.getAllDisplays().map((d, i) => ({
+    id: d.id,
+    label: `Monitor ${i + 1}${d.id === prim ? ' (principal)' : ''} · ${d.size.width}×${d.size.height}`,
+  }));
+}
+
 function setPref(patch) {
+  // outro monitor: a posição solta é recalculada lá
+  if ('displayId' in patch && patch.displayId !== cfg.displayId) patch = { ...patch, pos: null, miniPos: null };
   // auto-ocultar: recolher/expandir só espia, não muda a preferência guardada
   // solto não tem auto-ocultar: desligar a borda desliga o auto-ocultar
   if (patch.snapEdges === false) patch = { ...patch, autoHide: false };
@@ -511,11 +578,13 @@ async function tick() {
 ipcMain.handle('get-state', () => lastState);
 
 // ---------- configurações ----------
-const WINDOW_KEYS = ['alwaysOnTop', 'side', 'collapsed', 'autoHide', 'snapEdges'];
+const THEMES = ['black', 'graphite', 'midnight', 'amethyst', 'forest', 'wine', 'ocean', 'light'];
+const CARD_KEYS = ['activity', 'context', 'stats', 'spark', 'buttons', 'footer'];
+const WINDOW_KEYS = ['alwaysOnTop', 'side', 'collapsed', 'autoHide', 'snapEdges', 'displayId', 'theme'];
 const BOOL_KEYS = ['alwaysOnTop', 'collapsed', 'autoHide', 'snapEdges', 'autoApprove', 'autoContinue', 'usageApi', 'questionsInMonitor', 'permissionsInMonitor'];
 const NUM_KEYS = {
   soundVolume: [0, 100],
-  autoContinueDelaySec: [0, 1800], usageApiIntervalSec: [10, 3600], activeWindowMin: [10, 1440],
+  autoContinueDelaySec: [0, 1800], usageApiIntervalSec: [30, 3600], activeWindowMin: [10, 1440],
   questionTimeoutSec: [30, 3600], permissionTimeoutSec: [30, 3600],
 };
 const ALERT_NUM = { contextWarnPct: [10, 100], contextCritPct: [10, 100], limitWarnPct: [10, 100], burnTokensPerMin: [1000, 10000000] };
@@ -523,7 +592,7 @@ const ALERT_NUM = { contextWarnPct: [10, 100], contextCritPct: [10, 100], limitW
 ipcMain.handle('get-settings', () => {
   const c = S.loadConfig();
   const { sessionAutoApprove, sessionAutoContinue, dismissedSessions, pos, miniPos, packagedInit, ...rest } = c;
-  return { cfg: rest, startup: startupEnabled(), hooks: H.status(HOOKS_DIR), dataDir: S.STATE_DIR, version: app.getVersion(), update: U.state() };
+  return { cfg: { ...rest, displayId: disp().id }, displays: displayList(), startup: startupEnabled(), hooks: H.status(HOOKS_DIR), dataDir: S.STATE_DIR, version: app.getVersion(), update: U.state() };
 });
 
 ipcMain.handle('save-settings', (_e, patch = {}) => {
@@ -532,6 +601,13 @@ ipcMain.handle('save-settings', (_e, patch = {}) => {
   const num = (v, [lo, hi]) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : null; };
   for (const k of BOOL_KEYS) if (k in patch) out[k] = !!patch[k];
   if ('side' in patch) out.side = ['left', 'right', 'top'].includes(patch.side) ? patch.side : 'right';
+  if ('displayId' in patch) { const id = Number(patch.displayId); if (screen.getAllDisplays().some((d) => d.id === id)) out.displayId = id; }
+  if ('theme' in patch) out.theme = THEMES.includes(patch.theme) ? patch.theme : 'black';
+  if (patch.cards && typeof patch.cards === 'object') {
+    const c = {};
+    for (const k of CARD_KEYS) if (k in patch.cards) c[k] = !!patch.cards[k];
+    if (Object.keys(c).length) out.cards = c;
+  }
   if ('soundOnDone' in patch) out.soundOnDone = ['none', 'chime', 'drop', 'chord', 'pop', 'soft'].includes(patch.soundOnDone) ? patch.soundOnDone : 'none';
   for (const [k, r] of Object.entries(NUM_KEYS)) if (k in patch) { const n = num(patch[k], r); if (n !== null) out[k] = n; }
   if ('contextWindow' in patch) { const n = Number(patch.contextWindow); if ([0, 200000, 400000, 1000000].includes(n)) out.contextWindow = n; }
@@ -558,6 +634,8 @@ ipcMain.handle('save-settings', (_e, patch = {}) => {
   return { ok: !Object.keys(errors).length, errors };
 });
 ipcMain.handle('open-settings', () => { openSettings(); return true; });
+ipcMain.on('drag-start', (_e, p) => startDrag(p?.x || 0, p?.y || 0));
+ipcMain.on('drag-end', () => stopDrag());
 ipcMain.handle('update-check', () => { U.check(); return U.state(); });
 ipcMain.handle('update-install', () => U.install());
 ipcMain.handle('hooks-install', async () => { await installHooks(false); return H.status(HOOKS_DIR); });
@@ -566,6 +644,7 @@ ipcMain.handle('open-data-dir', () => { shell.openPath(S.STATE_DIR); return true
 ipcMain.handle('set-pref', (_e, patch) => {
   const allowed = {};
   for (const k of ['alwaysOnTop', 'side', 'collapsed', 'autoHide', 'snapEdges']) if (k in patch) allowed[k] = patch[k];
+  if ('snapEdges' in allowed) allowed.snapEdges = !!allowed.snapEdges;
   setPref(allowed);
   return true;
 });
@@ -730,6 +809,8 @@ app.whenReady().then(() => {
   tray.setContextMenu(buildTrayMenu());
   tray.on('click', () => (win.isVisible() ? win.hide() : showWindow()));
   screen.on('display-metrics-changed', applyWindowPrefs);
+  screen.on('display-removed', applyWindowPrefs);
+  screen.on('display-added', () => { if (tray) tray.setContextMenu(buildTrayMenu()); });
   tick();
   setInterval(tick, POLL_MS);
   startWatchers();

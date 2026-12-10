@@ -4,13 +4,27 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+  const THEMES = [
+    ['black', 'Preto', '#0b0b0d', '#d97757'], ['graphite', 'Grafite', '#26282d', '#a3b1c6'],
+    ['midnight', 'Meia-noite', '#0f1628', '#5b9cf0'], ['amethyst', 'Ametista', '#1b1229', '#a78bfa'],
+    ['forest', 'Floresta', '#0f1d17', '#4cc38a'], ['wine', 'Vinho', '#241016', '#e0607e'],
+    ['ocean', 'Oceano', '#0b1e25', '#2ec4c4'], ['light', 'Claro', '#f4f3ef', '#c45a38'],
+  ];
+
   const SECTIONS = [
+    {
+      title: 'Aparência',
+      items: [
+        { k: 'theme', type: 'theme', label: 'Tema' },
+      ],
+    },
     {
       title: 'Janela',
       items: [
         { k: 'alwaysOnTop', type: 'bool', label: 'Sempre visível', help: 'Fica acima das outras janelas.' },
         { k: 'side', type: 'select', label: 'Posição', options: [['right', 'Direita'], ['left', 'Esquerda'], ['top', 'Topo (centro)']], help: 'No topo, o modo mini vira uma faixa horizontal e os cards aparecem lado a lado.' },
-        { k: 'snapEdges', type: 'bool', label: 'Grudar nas bordas', help: 'Desligado: arraste o painel pelo cabeçalho e o modo mini por qualquer parte dele.' },
+        { k: 'snapEdges', type: 'bool', label: 'Grudar nas bordas', help: 'Grudado, o mini desliza pela borda (arraste-o). Solto, o painel e o mini vão para qualquer lugar. Também pelo botão ao lado da engrenagem.' },
+        { k: 'displayId', type: 'display', label: 'Monitor', help: 'Ou arraste a janela até o outro monitor.' },
         { k: 'autoHide', type: 'bool', label: 'Ocultar automaticamente', disabledIf: (c) => !c.snapEdges, help: 'Fica no modo mini e abre o painel ao passar o mouse. Só com "Grudar nas bordas" ligado.' },
         { k: 'collapsed', type: 'bool', label: 'Recolhido (modo mini)', disabledIf: (c) => c.autoHide && c.snapEdges, help: 'Com o ocultar automático ligado, quem decide é o mouse.' },
         { k: 'startup', type: 'bool', label: 'Iniciar com o Windows' },
@@ -27,6 +41,17 @@
       ],
     },
     {
+      title: 'Cards',
+      items: [
+        { k: 'cards.activity', type: 'bool', label: 'O que está fazendo agora' },
+        { k: 'cards.context', type: 'bool', label: 'Barra de contexto' },
+        { k: 'cards.stats', type: 'bool', label: 'Números de tokens (tok/min, saída, total)' },
+        { k: 'cards.spark', type: 'bool', label: 'Gráfico dos últimos 30 min' },
+        { k: 'cards.buttons', type: 'bool', label: 'Botões /compact e /clear' },
+        { k: 'cards.footer', type: 'bool', label: 'Rodapé com retomar e autoaprovar' },
+      ],
+    },
+    {
       title: 'Perguntas e aprovações',
       items: [
         { k: 'questionsInMonitor', type: 'bool', label: 'Responder perguntas do Claude no monitor' },
@@ -39,7 +64,7 @@
       title: 'Limites de uso',
       items: [
         { k: 'usageApi', type: 'bool', label: 'Consultar a API de uso', help: 'Sem ela, os medidores vêm só da statusline das sessões abertas.' },
-        { k: 'usageApiIntervalSec', type: 'number', label: 'Atualizar a cada', unit: 's', min: 10, max: 3600, help: 'Se a API pedir pausa (429), o monitor espera o tempo que ela pedir.' },
+        { k: 'usageApiIntervalSec', type: 'number', label: 'Atualizar a cada', unit: 's', min: 30, max: 3600, help: 'Se a API pedir pausa (429), os medidores passam a ser estimados pelos tokens gastos desde a última leitura (aparecem com ≈).' },
       ],
     },
     {
@@ -88,6 +113,13 @@
     if (it.type === 'bool') return `<label class="switch"><input type="checkbox" data-k="${it.k}" ${v ? 'checked' : ''}><i></i></label>`;
     if (it.type === 'select') {
       return `<select data-k="${it.k}">${it.options.map(([val, lab]) => `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(lab)}</option>`).join('')}</select>`;
+    }
+    if (it.type === 'theme') {
+      return `<div class="themes">${THEMES.map(([id, name, c1, c2]) => `<button class="sw ${id === (v || 'black') ? 'sel' : ''}" data-theme-pick="${id}" title="${esc(name)}" style="--c1:${c1};--c2:${c2}"></button>`).join('')}</div>`;
+    }
+    if (it.type === 'display') {
+      const opts = (data.displays || []).map((d) => `<option value="${d.id}" ${d.id === v ? 'selected' : ''}>${esc(d.label)}</option>`).join('');
+      return `<select data-k="${it.k}">${opts}</select>`;
     }
     if (it.type === 'sound') {
       const opts = (window.MONITOR_SOUNDS || []).map(([val, lab]) => `<option value="${val}" ${val === v ? 'selected' : ''}>${esc(lab)}</option>`).join('');
@@ -153,6 +185,7 @@
 
   async function load() {
     data = await api.getSettings();
+    document.body.dataset.theme = data.cfg.theme || 'black';
     // não redesenha por cima de um campo que está sendo digitado
     const a = document.activeElement;
     if (a && (a.tagName === 'TEXTAREA' || a.type === 'number')) return;
@@ -164,7 +197,7 @@
     if (!k) return;
     if (e.target.type === 'checkbox') save(k, e.target.checked);
     else if (e.target.tagName === 'SELECT') {
-      save(k, k === 'contextWindow' ? Number(e.target.value) : e.target.value);
+      save(k, k === 'contextWindow' || k === 'displayId' ? Number(e.target.value) : e.target.value);
       if (k === 'soundOnDone') window.playMonitorSound?.(e.target.value, data.cfg.soundVolume);
     }
     else if (e.target.type === 'number') { e.target.blur(); save(k, Number(e.target.value)); }
@@ -178,11 +211,14 @@
     if (act === 'install') { await api.installHooks(); load(); }
     if (act === 'uninstall') { await api.uninstallHooks(); load(); }
     if (act === 'data') api.openDataDir();
+    const pick = e.target.closest('[data-theme-pick]')?.dataset.themePick;
+    if (pick) { document.body.dataset.theme = pick; save('theme', pick); }
     if (act === 'update-check') { await api.checkUpdate?.(); load(); }
     if (act === 'update-install') api.installUpdate?.();
     if (act === 'play') window.playMonitorSound?.(data.cfg.soundOnDone, data.cfg.soundVolume);
   });
   api.onSettingsChanged?.(load);
+  api.onTheme?.((t) => { document.body.dataset.theme = t || 'black'; });
   load();
 
   // Pré-visualização no navegador (sem Electron)
@@ -191,17 +227,19 @@
       alwaysOnTop: true, side: 'right', collapsed: false, autoHide: false, snapEdges: true,
       autoApprove: true, autoContinue: false, autoContinueDelaySec: 60, contextWindow: 400000, activeWindowMin: 240,
       questionsInMonitor: true, permissionsInMonitor: true, questionTimeoutSec: 600, permissionTimeoutSec: 300,
-      usageApi: true, usageApiIntervalSec: 10, soundOnDone: 'chime', soundVolume: 60,
+      usageApi: true, usageApiIntervalSec: 60, soundOnDone: 'chime', soundVolume: 60,
       alerts: { notify: true, limitWarnPct: 80, contextWarnPct: 60, contextCritPct: 80, burnTokensPerMin: 60000 },
       autoApproveExclude: ['rm\\s+-[a-z]*r[a-z]*f', 'git\\s+push\\b[^"]*(--force|-f\\b)', 'RDB\\d'],
     };
-    const st = { cfg, startup: true, hooks: 'ok', version: 'dev' };
+    cfg.theme = 'black'; cfg.displayId = 1; cfg.cards = { activity: true, context: true, stats: true, spark: true, buttons: true, footer: true };
+    const st = { cfg, startup: true, hooks: 'ok', version: 'dev', displays: [{ id: 1, label: 'Monitor 1 (principal) · 1920×1080' }, { id: 2, label: 'Monitor 2 · 2560×1440' }] };
     return {
       getSettings: async () => JSON.parse(JSON.stringify(st)),
       saveSettings: async (p) => {
         for (const [k, v] of Object.entries(p)) {
           if (k === 'startup') st.startup = v;
           else if (k === 'alerts') Object.assign(cfg.alerts, v);
+          else if (k === 'cards') Object.assign(cfg.cards, v);
           else if (k === 'autoApproveExclude') {
             const bad = v.filter((x) => { try { new RegExp(x); return false; } catch { return true; } });
             if (bad.length) return { ok: false, errors: { autoApproveExclude: `Expressão inválida: ${bad.join(' · ')}` } };

@@ -45,7 +45,7 @@
     const large = a1 - a0 > Math.PI ? 1 : 0;
     return `M${x0.toFixed(2)},${y0.toFixed(2)} A${r},${r} 0 ${large} 1 ${x1.toFixed(2)},${y1.toFixed(2)}`;
   }
-  function gaugeSVG(pct, { size = 120, stroke = 9, label = '', mini = false } = {}) {
+  function gaugeSVG(pct, { size = 120, stroke = 9, label = '', mini = false, est = false } = {}) {
     const has = pct != null;
     const v = has ? clamp(pct, 0, 100) : 0;
     const cx = size / 2, cy = size / 2 + (mini ? 2 : 8), r = size / 2 - stroke - 2;
@@ -56,7 +56,7 @@
       for (let i = 0; i <= 10; i++) {
         const a = start + span * (i / 10);
         const r1 = r + stroke / 2 + 2, r2 = r1 + (i % 5 === 0 ? 5 : 3);
-        ticks += `<line x1="${cx + r1 * Math.cos(a)}" y1="${cy + r1 * Math.sin(a)}" x2="${cx + r2 * Math.cos(a)}" y2="${cy + r2 * Math.sin(a)}" stroke="rgba(255,255,255,${i % 5 === 0 ? 0.35 : 0.16})" stroke-width="1"/>`;
+        ticks += `<line class="g-tick" x1="${cx + r1 * Math.cos(a)}" y1="${cy + r1 * Math.sin(a)}" x2="${cx + r2 * Math.cos(a)}" y2="${cy + r2 * Math.sin(a)}" stroke-opacity="${i % 5 === 0 ? 1 : 0.5}" stroke-width="1"/>`;
       }
     }
     const col = has ? heat(v) : '#555';
@@ -64,11 +64,11 @@
     const nx = cx + (r - stroke - 4) * Math.cos(needleA), ny = cy + (r - stroke - 4) * Math.sin(needleA);
     return `<svg viewBox="0 0 ${size} ${size - (mini ? 4 : 10)}">
       ${ticks}
-      <path d="${arcPath(cx, cy, r, start, start + span)}" stroke="rgba(255,255,255,.08)" stroke-width="${stroke}" fill="none" stroke-linecap="round"/>
+      <path class="g-track" d="${arcPath(cx, cy, r, start, start + span)}" stroke-width="${stroke}" fill="none" stroke-linecap="round"/>
       ${has && v > 0.5 ? `<path d="${arcPath(cx, cy, r, start, end)}" stroke="${col}" stroke-width="${stroke}" fill="none" stroke-linecap="round" style="filter:drop-shadow(0 0 4px ${col})"/>` : ''}
-      ${!mini && has ? `<line x1="${cx}" y1="${cy}" x2="${nx}" y2="${ny}" stroke="rgba(255,255,255,.55)" stroke-width="1.5" stroke-linecap="round"/><circle cx="${cx}" cy="${cy}" r="3" fill="#ddd"/>` : ''}
-      <text x="${cx}" y="${mini ? cy + 5 : cy + 26}" text-anchor="middle" fill="${has ? '#f2efe9' : '#777'}" font-size="${mini ? 14 : 20}" font-weight="600" font-family="Segoe UI, sans-serif">${has ? Math.round(v) + '%' : '—'}</text>
-      ${label ? `<text x="${cx}" y="${cy + 40}" text-anchor="middle" fill="#9a978f" font-size="9" letter-spacing="1">${label}</text>` : ''}
+      ${!mini && has ? `<line class="g-needle" x1="${cx}" y1="${cy}" x2="${nx}" y2="${ny}" stroke-width="1.5" stroke-linecap="round"/><circle class="g-hub" cx="${cx}" cy="${cy}" r="3"/>` : ''}
+      <text class="g-val${has ? '' : ' none'}" x="${cx}" y="${mini ? cy + 5 : cy + 26}" text-anchor="middle" font-size="${mini ? 14 : 20}" font-weight="600" font-family="Segoe UI, sans-serif">${has ? (est ? '≈' : '') + Math.round(v) + '%' : '—'}</text>
+      ${label ? `<text class="g-lbl" x="${cx}" y="${cy + 40}" text-anchor="middle" font-size="9" letter-spacing="1">${label}</text>` : ''}
     </svg>`;
   }
 
@@ -79,7 +79,7 @@
       const when = weekly ? `${DIAS[d.getDay()]} ${hhmm(d)}` : hhmm(d);
       reset = `reseta ${when}<small>em ${until(w.resetsAt - Date.now())}</small>`;
     } else if (w) reset = '<small>reset desconhecido</small>';
-    el.innerHTML = `<div class="gauge-label">${label}</div>${gaugeSVG(w?.pct)}<div class="gauge-reset">${reset}</div>`;
+    el.innerHTML = `<div class="gauge-label">${label}</div>${gaugeSVG(w?.pct, { est: !!w?.estimated })}<div class="gauge-reset">${reset}</div>`;
   }
 
   function sparkSVG(data) {
@@ -144,12 +144,15 @@
   function sessionCard(s) {
     const ctxPct = s.context?.pct ?? 0;
     const ctxCol = ctxPct >= 80 ? 'var(--crit)' : ctxPct >= 60 ? 'var(--warn)' : heat(ctxPct * 0.6);
-    const chips = [
-      s.version ? `<span class="chip" title="Versão do Claude Code">v${esc(s.version)}</span>` : '',
-      s.model ? `<span class="chip" title="${esc(s.model)}">${esc(shortModel(s.model))}</span>` : '',
-      s.project ? `<span class="chip" title="${esc(s.cwd)}">${esc(s.project.slice(0, 22))}</span>` : '',
-      s.effort && !effortFlag(s) ? `<span class="chip" title="Effort da última resposta">effort ${esc(s.effort)}</span>` : '',
-    ].join('');
+    const show = { activity: true, context: true, stats: true, spark: true, buttons: true, footer: true, ...(state?.config?.cards || {}) };
+    const infoTip = [
+      s.version ? `<b>Claude Code</b> v${esc(s.version)}` : '',
+      s.model ? `<b>Modelo</b> ${esc(shortModel(s.model))}` : '',
+      s.effort ? `<b>Esforço</b> ${esc(s.effort)}` : '',
+      s.project ? `<b>Projeto</b> ${esc(s.project)}` : '',
+      s.entrypoint ? `<b>Onde</b> ${esc(/vscode/i.test(s.entrypoint) ? 'VS Code' : /desktop/i.test(s.entrypoint) ? 'app desktop' : s.entrypoint)}` : '',
+      s.lastPrompt ? `<b>Último pedido</b> ${esc(String(s.lastPrompt).slice(0, 140))}` : '',
+    ].filter(Boolean).join('\n');
     const flag = effortFlag(s);
     const flagHtml = flag ? `<span class="effort-flag ${flag}" title="Opus com effort ${esc(s.effort)}: consumo alto por resposta">⚡ ${esc(s.effort.toUpperCase())}</span>` : '';
     const tip = s.lastPrompt ? `Último pedido: ${s.lastPrompt}` : s.title;
@@ -157,24 +160,24 @@
       <div class="card-top">
         <span class="title" title="${esc(tip)}">${esc(s.title)}</span>
         ${flagHtml}
+        <span class="info" data-tip="${esc(infoTip)}">?</span>
         <span class="status ${s.status}"><span class="dot"></span>${STATUS[s.status] || s.status}</span>
         <button class="card-close" data-close="${esc(s.id)}" title="Fechar este card (volta se a sessão receber um pedido novo)">×</button>
       </div>
-      <div class="chips">${chips}</div>
-      <div class="activity" title="${esc(s.activity)}"><b>Agora:</b> ${esc(s.activity)}</div>
+      ${show.activity ? `<div class="activity" title="${esc(s.activity)}"><b>Agora:</b> ${esc(s.activity)}</div>` : ''}
       ${s.pending ? `<button class="answer-btn" data-answer="${esc(s.id)}">Responder (${s.pending})</button>` : ''}
-      <div class="meter">
+      ${show.context ? `<div class="meter">
         <div class="meter-row"><span>Contexto</span><span><b>${fmtK(s.context?.used)}</b> / ${fmtK(s.context?.size)} · ${Math.round(ctxPct)}%</span></div>
         <div class="bar"><i style="width:${clamp(ctxPct, 0, 100)}%;background:${ctxCol}"></i><span class="mark" style="left:60%"></span><span class="mark" style="left:80%"></span></div>
-      </div>
-      <div class="stats">
-        <div class="stat"><b>${fmtK(s.burnPerMin)}</b>tok/min</div>
+      </div>` : ''}
+      ${show.stats || show.spark ? `<div class="stats">
+        ${show.stats ? `<div class="stat"><b>${fmtK(s.burnPerMin)}</b>tok/min</div>
         <div class="stat"><b>${fmtK(s.tokens?.output)}</b>saída</div>
-        <div class="stat"><b>${fmtK(s.tokens?.total)}</b>total</div>
-        ${sparkSVG(s.sparkline)}
-      </div>
-      ${cmdButtons(s)}
-      <div class="card-foot">
+        <div class="stat"><b>${fmtK(s.tokens?.total)}</b>total</div>` : ''}
+        ${show.spark ? sparkSVG(s.sparkline) : ''}
+      </div>` : ''}
+      ${show.buttons ? cmdButtons(s) : ''}
+      ${show.footer ? `<div class="card-foot">
         <span class="foot-info">${s.hooked ? (s.autoApproved ? `${s.autoApproved} autoaprovadas · ` : '') + ago(s.updated) : 'sem hook · ' + ago(s.updated)}</span>
         <div class="foot-switches">
           <label class="switch small" title="${esc(continueTip(s))}">
@@ -186,7 +189,7 @@
             <input type="checkbox" data-auto="${esc(s.id)}" ${s.autoApprove ? 'checked' : ''}><i></i>
           </label>
         </div>
-      </div>
+      </div>` : ''}
     </div>`;
   }
 
@@ -197,14 +200,18 @@
     document.body.classList.toggle('left', config.side === 'left');
     document.body.classList.toggle('top', config.side === 'top');
     document.body.classList.toggle('free', config.snapEdges === false);
+    document.body.dataset.theme = config.theme || 'black';
+    $('btnDock').classList.toggle('on', config.snapEdges !== false);
+    $('btnDock').title = config.snapEdges !== false ? 'Grudado na borda: clique para soltar' : 'Solto: clique para grudar na borda';
     $('btnPin').classList.toggle('on', !!config.alwaysOnTop);
     $('btnPin').title = config.alwaysOnTop ? 'Sempre visível (ligado)' : 'Sempre visível (desligado)';
     $('defaultAuto').checked = !!config.autoApprove;
 
     renderGauge($('g5h'), limits.fiveHour, 'Sessão 5h', false);
     renderGauge($('g7d'), limits.sevenDay, 'Semana', true);
-    const src = limits.source === 'statusline' ? 'statusline' : limits.source === 'api' ? 'API de uso' : 'sem fonte';
-    const srcTxt = limits.updated ? `fonte: ${src} · ${ago(limits.updated)}` : '';
+    const src = limits.source === 'statusline' ? 'statusline' : limits.source === 'api' ? 'API de uso' : limits.source === 'estimate' ? 'estimado pelos tokens' : 'sem fonte';
+    const srcTxt = limits.source === 'estimate' ? `≈ ${src} desde a leitura de ${ago(limits.updated).replace(' atrás', '')} atrás`
+      : limits.updated ? `fonte: ${src} · ${ago(limits.updated)}` : '';
     const errTxt = limits.error ? `<span style="color:var(--warn)">${esc(limits.error)}</span>` : '';
     $('source').innerHTML = `<span>${[srcTxt && esc(srcTxt), errTxt].filter(Boolean).join('<br>')}</span><a id="refresh">atualizar</a>`;
 
@@ -215,18 +222,23 @@
     $('hint').textContent = state.hooksInstalled ? '' : 'Hooks não instalados: status e perguntas ficam limitados. Rode "npm run install-hooks".';
 
     // recolhido
-    $('m5h').innerHTML = gaugeSVG(limits.fiveHour?.pct, { size: 54, stroke: 5, mini: true }) + '5h';
-    $('m7d').innerHTML = gaugeSVG(limits.sevenDay?.pct, { size: 54, stroke: 5, mini: true }) + 'sem';
+    $('m5h').innerHTML = gaugeSVG(limits.fiveHour?.pct, { size: 54, stroke: 6, mini: true, est: !!limits.fiveHour?.estimated }) + '5h';
+    $('m7d').innerHTML = gaugeSVG(limits.sevenDay?.pct, { size: 54, stroke: 6, mini: true, est: !!limits.sevenDay?.estimated }) + 'sem';
     $('miniSessions').innerHTML = sessions.map((s) =>
       `<div class="mini-dot ${s.status} ${effortFlag(s) ? 'eff-' + effortFlag(s) : ''}" title="${esc(s.title)} · ${STATUS[s.status] || ''}${s.effort ? ' · effort ' + esc(s.effort) : ''}" style="background:${STATUS_COLOR[s.status]}"></div>`).join('');
 
     renderUpdate(state.update);
     renderModal();
     // Topo: a janela fica com a altura do conteúdo (card mais alto ou coluna dos medidores)
+    if (config.side !== 'top') { document.body.style.removeProperty('--gmax'); document.body.style.removeProperty('--gcol'); }
     if (config.side === 'top' && !config.collapsed) requestAnimationFrame(() => {
       const top = $('panel').getBoundingClientRect().top;
       const cards = [...document.querySelectorAll('#sessions .card, #sessions .empty')];
       const tallest = Math.max(0, ...cards.map((c) => c.scrollHeight + 2));
+      // gauges do tamanho dos cards: a coluna da esquerda não passa da altura do card mais alto
+      const g = clamp(Math.round(tallest - 64), 52, 118);
+      document.body.style.setProperty('--gmax', `${g}px`);
+      document.body.style.setProperty('--gcol', `${Math.max(200, 2 * g + 44)}px`);
       const right = $('sessions').getBoundingClientRect().top - top + tallest + 14;
       const leftEl = $('hint').textContent ? $('hint') : $('source');
       const left = leftEl.getBoundingClientRect().bottom - top + 10;
@@ -410,6 +422,50 @@
     if (renderLater) { renderLater = false; setTimeout(render, 0); }
   }, true);
   api.onPrefs?.((p) => { if (state) { state.config = { ...state.config, ...p }; render(); } });
+  $('btnDock').addEventListener('click', () => api.setPref({ snapEdges: state.config.snapEdges === false }));
+
+  // Tooltip do "?": versão, modelo, esforço…
+  document.addEventListener('mouseover', (e) => {
+    const t = e.target.closest('[data-tip]');
+    const tip = $('tip');
+    if (!t) { tip.classList.add('hidden'); return; }
+    tip.innerHTML = t.dataset.tip.split('\n').join('<br>');
+    tip.classList.remove('hidden');
+    const r = t.getBoundingClientRect();
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    let x = r.right - w, y = r.bottom + 6;
+    if (y + h > innerHeight - 4) y = r.top - h - 6;
+    tip.style.left = `${clamp(x, 4, innerWidth - w - 4)}px`;
+    tip.style.top = `${clamp(y, 4, innerHeight - h - 4)}px`;
+  });
+
+  // Arrastar pelo título (painel) ou por qualquer parte do mini; o monitor move a janela
+  let press = null;
+  let dragged = false;
+  document.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const zone = e.target.closest('.brand, .head, #mini');
+    if (!zone || e.target.closest('button, input, label, .mini-dot, a')) return;
+    press = { x: e.clientX, y: e.clientY, id: e.pointerId, on: false };
+    dragged = false;
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!press || press.on) return;
+    if (Math.abs(e.clientX - press.x) + Math.abs(e.clientY - press.y) < 4) return;
+    press.on = true;
+    dragged = true;
+    try { document.body.setPointerCapture(press.id); } catch {}
+    document.body.classList.add('dragging');
+    api.dragStart?.(press.x, press.y);
+  });
+  const endDrag = () => {
+    if (press?.on) { api.dragEnd?.(); document.body.classList.remove('dragging'); }
+    press = null;
+  };
+  document.addEventListener('pointerup', endDrag);
+  document.addEventListener('pointercancel', endDrag);
+  // depois de arrastar, o clique que termina o arrasto não abre o painel
+  document.addEventListener('click', (e) => { if (dragged) { dragged = false; e.stopPropagation(); e.preventDefault(); } }, true);
   api.getState().then((s) => { if (s && !state) { state = s; render(); } });
   setInterval(() => { const p = nextPending(); if (p) updateTimer(p); }, 1000);
 
