@@ -14,6 +14,15 @@ const HOOKS_DIR = app.isPackaged
   ? path.join(process.resourcesPath, 'app.asar.unpacked', 'hooks')
   : path.join(__dirname, 'hooks');
 
+// Apps onde a sessão abre pelo link da extensão: esquema do link e nome do processo da janela
+const SCHEMES = { vscode: { label: 'VS Code', proc: 'Code' }, vscodium: { label: 'VSCodium', proc: 'VSCodium' } };
+function accounts() { return S.accountList(cfg); }
+function accountById(id) { return accounts().find((a) => a.id === id) || accounts()[0]; }
+function sessionScheme(sessionId) {
+  const sc = lastState?.sessions?.find((x) => x.id === sessionId)?.scheme;
+  return SCHEMES[sc] ? sc : 'vscode';
+}
+
 const WIDTH = 330;
 const WIDTH_COLLAPSED = 62;
 const POLL_MS = 2000;
@@ -25,6 +34,8 @@ let lastState = null;
 const seenPending = new Set();
 const alertCooldown = new Map();
 
+// Desenvolvimento: dá para rodar ao lado do app instalado, com outra pasta de dados
+if (!app.isPackaged && process.env.CLAUDE_MONITOR_USERDATA) app.setPath('userData', process.env.CLAUDE_MONITOR_USERDATA);
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', () => showWindow());
 
@@ -39,9 +50,17 @@ let topWidth = 0;        // altura do conteúdo do painel na posição Topo, med
 // Auto-ocultar: a janela descansa no modo mini e "espia" (abre o painel) com o mouse em cima.
 // Só vale grudado nas bordas.
 let peeking = false;
-function autoHideOn() { return !!cfg.autoHide && !!cfg.snapEdges; }
+// Modo mini "escondido na borda": no lugar dos medidores fica só uma tira fina na borda,
+// e encostar o mouse nela abre o painel (funciona como o ocultar automático).
+function edgeOn() { return cfg.miniStyle === 'edge' && !!cfg.snapEdges; }
+function autoHideOn() { return !!cfg.snapEdges && (!!cfg.autoHide || cfg.miniStyle === 'edge'); }
 function effCollapsed() { return autoHideOn() ? !peeking : !!cfg.collapsed; }
-function isTop() { return cfg.side === 'top'; }
+// Topo e Inferior: faixa horizontal no centro da borda
+function isTop() { return cfg.side === 'top' || cfg.side === 'bottom'; }
+function isBottom() { return cfg.side === 'bottom'; }
+const EDGE_T = 6;          // espessura da tira do modo "escondido na borda"
+const EDGE_LEN = 170;      // comprimento da tira na lateral
+const EDGE_LEN_H = 240;    // comprimento da tira no topo/inferior
 
 const FREE_HEIGHT = 0.72; // altura do painel solto, em fração da área de trabalho
 const TOP_CARD = 300;     // largura de cada card na posição Topo
@@ -61,6 +80,7 @@ function along() { const a = Number(cfg.edgeAlong); return Number.isFinite(a) ? 
 function workAreaAt(p) { return (p ? screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }) : screen.getPrimaryDisplay()).workArea; }
 
 function miniSize(wa) {
+  if (edgeOn()) return isTop() ? { width: EDGE_LEN_H, height: EDGE_T } : { width: EDGE_T, height: EDGE_LEN };
   if (isTop()) return { width: Math.min(Math.max(miniWidthTop, 120), wa.width), height: Math.min(Math.max(miniHeightTop, 40), 200) };
   return { width: WIDTH_COLLAPSED, height: Math.max(120, Math.min(miniHeight, wa.height)) };
 }
@@ -76,11 +96,14 @@ function fullSize(wa) {
   return { width: WIDTH, height: sideHeight ? Math.min(Math.max(sideHeight, 200), max) : (cfg.snapEdges ? wa.height : Math.round(wa.height * FREE_HEIGHT)) };
 }
 
-// mini grudado: na lateral, centralizado na vertical; no topo, centralizado na horizontal
+// y de uma janela grudada na faixa horizontal (topo ou inferior)
+function hY(wa, height) { return isBottom() ? wa.y + wa.height - height : wa.y; }
+
+// mini grudado: na lateral, centralizado na vertical; no topo/inferior, centralizado na horizontal
 function snappedMini() {
   const wa = disp().workArea;
   const { width, height } = miniSize(wa);
-  if (isTop()) return clampTo(wa, { x: wa.x + along() * wa.width - width / 2, y: wa.y, width, height });
+  if (isTop()) return clampTo(wa, { x: wa.x + along() * wa.width - width / 2, y: hY(wa, height), width, height });
   const x = cfg.side === 'left' ? wa.x : wa.x + wa.width - width;
   return clampTo(wa, { x, y: wa.y + along() * wa.height - height / 2, width, height });
 }
@@ -93,7 +116,7 @@ function fullBounds() {
   if (cfg.snapEdges) {
     const wa = disp().workArea;
     const { width, height } = fullSize(wa);
-    if (isTop()) return clampTo(wa, { x: wa.x + along() * wa.width - width / 2, y: wa.y, width, height });
+    if (isTop()) return clampTo(wa, { x: wa.x + along() * wa.width - width / 2, y: hY(wa, height), width, height });
     return { x: cfg.side === 'left' ? wa.x : wa.x + wa.width - width, y: wa.y, width, height };
   }
   if (!cfg.pos) {
@@ -101,7 +124,7 @@ function fullBounds() {
     const m = miniBounds();
     const wa = workAreaAt({ x: m.x + m.width / 2, y: m.y + m.height / 2 });
     const { width, height } = fullSize(wa);
-    if (isTop()) return clampTo(wa, { x: m.x + m.width / 2 - width / 2, y: m.y, width, height });
+    if (isTop()) return clampTo(wa, { x: m.x + m.width / 2 - width / 2, y: isBottom() ? m.y + m.height - height : m.y, width, height });
     const right = m.x + m.width / 2 > wa.x + wa.width / 2;
     return clampTo(wa, { x: right ? m.x + m.width - width : m.x, y: m.y + m.height / 2 - height / 2, width, height });
   }
@@ -135,7 +158,8 @@ function animateTo(target, ms, done) {
 function sendPrefs() {
   win.webContents.send('prefs', {
     alwaysOnTop: cfg.alwaysOnTop, side: cfg.side, collapsed: effCollapsed(),
-    autoHide: autoHideOn(), snapEdges: cfg.snapEdges, theme: cfg.theme, cards: cfg.cards,
+    autoHide: !!cfg.autoHide && !!cfg.snapEdges, snapEdges: cfg.snapEdges, theme: cfg.theme, cards: cfg.cards,
+    miniStyle: cfg.miniStyle, edge: edgeOn(),
   });
   if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('theme', cfg.theme);
 }
@@ -152,8 +176,9 @@ function applyWindowPrefs() {
 
 // Painel grudado desliza para fora da borda (lateral ou topo)
 function offEdge(b) {
-  if (isTop()) return { ...b, y: b.y - (b.height - miniSize(disp().workArea).height) };
-  const d = b.width - WIDTH_COLLAPSED;
+  const ms = miniSize(disp().workArea);
+  if (isTop()) { const d = b.height - ms.height; return { ...b, y: isBottom() ? b.y + d : b.y - d }; }
+  const d = b.width - ms.width;
   return { ...b, x: cfg.side === 'left' ? b.x - d : b.x + d };
 }
 function peek(open) {
@@ -187,7 +212,7 @@ function dragTarget() {
   const collapsed = effCollapsed();
   if (!cfg.snapEdges) return { d, b: { x: p.x - drag.ox, y: p.y - drag.oy, width: drag.w, height: drag.h } };
   const sz = collapsed ? miniSize(wa) : fullSize(wa);
-  if (isTop()) return { d, b: clampTo(wa, { x: p.x - drag.ox, y: wa.y, ...sz }) };
+  if (isTop()) return { d, b: clampTo(wa, { x: p.x - drag.ox, y: hY(wa, sz.height), ...sz }) };
   const x = cfg.side === 'left' ? wa.x : wa.x + wa.width - sz.width;
   const y = collapsed ? p.y - drag.oy : wa.y;
   return { d, b: clampTo(wa, { x, y, ...sz }) };
@@ -223,6 +248,7 @@ let hoverTimer = null;
 let insideSince = 0;
 let outsideSince = 0;
 let pointerHeld = 0; // quando o botão do mouse foi apertado dentro do painel (0 = solto)
+let peekHoldUntil = 0; // aberto pela bandeja/botão: segura até o mouse entrar (ou o prazo acabar)
 ipcMain.on('pointer-held', (_e, on) => { pointerHeld = on ? Date.now() : 0; });
 function setupAutoHide() {
   clearInterval(hoverTimer); hoverTimer = null;
@@ -233,13 +259,19 @@ function setupAutoHide() {
     const b = win.getBounds();
     // aberto, tolera uns pixels fora da borda (barra de rolagem fica bem no limite)
     const m = peeking ? 18 : 0;
-    const inside = p.x >= b.x - m && p.x < b.x + b.width + m && p.y >= b.y - m && p.y < b.y + b.height + m;
+    let inside = p.x >= b.x - m && p.x < b.x + b.width + m && p.y >= b.y - m && p.y < b.y + b.height + m;
+    // tira na borda: vale também o espaço entre ela e a borda da tela (ex.: barra de tarefas embaixo)
+    if (!peeking && edgeOn() && !inside) {
+      const sb = disp().bounds;
+      if (isTop()) inside = p.x >= b.x && p.x < b.x + b.width && (isBottom() ? p.y >= b.y && p.y < sb.y + sb.height : p.y < b.y + b.height && p.y >= sb.y);
+      else inside = p.y >= b.y && p.y < b.y + b.height && (cfg.side === 'left' ? p.x < b.x + b.width && p.x >= sb.x : p.x >= b.x && p.x < sb.x + sb.width);
+    }
     const now = Date.now();
-    if (inside) { outsideSince = 0; insideSince = insideSince || now; } else { insideSince = 0; outsideSince = outsideSince || now; }
-    if (!peeking && inside && now - insideSince >= 60) peek(true);
+    if (inside) { outsideSince = 0; insideSince = insideSince || now; peekHoldUntil = 0; } else { insideSince = 0; outsideSince = outsideSince || now; }
+    if (!peeking && inside && now - insideSince >= (edgeOn() ? 120 : 60)) peek(true);
     // botão do mouse apertado no painel (ex.: arrastando a barra de rolagem) segura aberto
     if (pointerHeld && now - pointerHeld > 15000) pointerHeld = 0;
-    const hold = (lastState?.pending?.length || 0) > 0 || !!pointerHeld;
+    const hold = (lastState?.pending?.length || 0) > 0 || !!pointerHeld || now < peekHoldUntil;
     if (peeking && !inside && !hold && now - outsideSince >= 300) peek(false);
   }, 40);
 }
@@ -270,6 +302,7 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => { win.showInactive(); applyWindowPrefs(); });
   win.on('close', (e) => { if (!app.isQuitting) { e.preventDefault(); win.hide(); } });
+  win.on('blur', () => { lastBlur = Date.now(); });
   // Solto: guarda onde o usuário largou (mini e painel têm posições próprias)
   win.on('moved', () => {
     if (cfg.snapEdges || Date.now() < ownMoveUntil || animTimer) return;
@@ -315,6 +348,37 @@ function showWindow() {
   if (!win) return;
   win.showInactive();
 }
+// Pela bandeja: mostra e traz para a frente (sem "sempre visível" a janela podia abrir atrás das outras)
+let lastBlur = 0;
+function raiseWindow() {
+  if (!win) return;
+  win.show();
+  win.moveTop();
+  win.focus();
+}
+// Abre o painel completo (bandeja, duplo clique, menu)
+function openFull() {
+  if (!win) return;
+  if (!win.isVisible()) win.showInactive();
+  if (autoHideOn()) { peekHoldUntil = Date.now() + 8000; peek(true); }
+  else if (cfg.collapsed) setPref({ collapsed: false });
+  raiseWindow();
+}
+// Clique simples na bandeja: oculto → mini (no modo borda, abre o painel); coberto por outra janela → só traz para a frente;
+// mini → expande; expandido → oculta. Duplo clique: sempre abre o painel.
+function trayClick() {
+  if (!win) return;
+  if (!win.isVisible()) {
+    if (edgeOn()) return openFull();
+    if (!effCollapsed()) setPref({ collapsed: true });
+    return raiseWindow();
+  }
+  const front = !!cfg.alwaysOnTop || win.isFocused() || Date.now() - lastBlur < 1500;
+  if (!front) return raiseWindow();
+  if (effCollapsed()) return openFull();
+  if (autoHideOn()) { peekHoldUntil = 0; peek(false); return; }
+  win.hide();
+}
 
 // Atalho na pasta Inicializar do Windows (liga/desliga pelo menu da bandeja)
 const STARTUP_LNK = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Claude Monitor.lnk');
@@ -350,19 +414,20 @@ function setStartup(on) {
   notifySettings();
 }
 
-async function installHooks(ask = true) {
+async function installHooks(ask = true, accountId = 'main') {
+  const acc = accountById(accountId);
   if (ask) {
     const { response } = await dialog.showMessageBox({
       type: 'question', buttons: ['Instalar', 'Agora não'], defaultId: 0, cancelId: 1,
       title: 'Claude Monitor',
-      message: 'Registrar os hooks do Claude Monitor no Claude Code?',
-      detail: 'Altera o ~/.claude/settings.json (com backup) para o monitor saber o status das sessões, autoaprovar e receber as perguntas. Hooks de outros apps não são mexidos.',
+      message: `Registrar os hooks do Claude Monitor no Claude Code${acc.main ? '' : ` (conta ${acc.name})`}?`,
+      detail: `Altera o ${H.settingsOf(acc.dir)} (com backup) para o monitor saber o status das sessões, autoaprovar e receber as perguntas. Hooks de outros apps não são mexidos.`,
     });
     if (response !== 0) return;
   }
   try {
-    const log = H.install({ hooksDir: HOOKS_DIR });
-    dialog.showMessageBox({ type: 'info', title: 'Claude Monitor', message: 'Hooks instalados', detail: log.join('\n') });
+    const log = H.install({ hooksDir: HOOKS_DIR, claudeDir: acc.dir });
+    dialog.showMessageBox({ type: 'info', title: 'Claude Monitor', message: `Hooks instalados${acc.main ? '' : ` · ${acc.name}`}`, detail: log.join('\n') });
   } catch (e) {
     dialog.showMessageBox({ type: 'error', title: 'Claude Monitor', message: 'Não deu para instalar os hooks', detail: e.message });
   }
@@ -370,23 +435,27 @@ async function installHooks(ask = true) {
   notifySettings();
 }
 
-async function uninstallHooks() {
+async function uninstallHooks(accountId = 'main') {
+  const acc = accountById(accountId);
   const { response } = await dialog.showMessageBox({
     type: 'question', buttons: ['Remover', 'Cancelar'], defaultId: 1, cancelId: 1,
-    title: 'Claude Monitor', message: 'Remover os hooks do Claude Monitor do Claude Code?',
+    title: 'Claude Monitor', message: `Remover os hooks do Claude Monitor do Claude Code${acc.main ? '' : ` (conta ${acc.name})`}?`,
   });
   if (response !== 0) return;
-  const log = H.uninstall();
+  const log = H.uninstall(acc.dir);
   dialog.showMessageBox({ type: 'info', title: 'Claude Monitor', message: 'Hooks removidos', detail: log.join('\n') });
   if (tray) tray.setContextMenu(buildTrayMenu());
   notifySettings();
 }
 
 function hooksMenuItem() {
-  const st = H.status(HOOKS_DIR);
-  if (st === 'ok') return { label: 'Hooks do Claude Code: instalados', submenu: [{ label: 'Reinstalar', click: () => installHooks(false) }, { label: 'Remover…', click: uninstallHooks }] };
-  if (st === 'other') return { label: 'Hooks: apontam para outra pasta, atualizar…', click: () => installHooks() };
-  return { label: 'Instalar hooks do Claude Code…', click: () => installHooks() };
+  return accounts().map((acc) => {
+    const st = H.status(HOOKS_DIR, acc.dir);
+    const who = acc.main && accounts().length === 1 ? '' : ` (${acc.name})`;
+    if (st === 'ok') return { label: `Hooks do Claude Code${who}: instalados`, submenu: [{ label: 'Reinstalar', click: () => installHooks(false, acc.id) }, { label: 'Remover…', click: () => uninstallHooks(acc.id) }] };
+    if (st === 'other') return { label: `Hooks${who}: apontam para outra pasta, atualizar…`, click: () => installHooks(true, acc.id) };
+    return { label: `Instalar hooks do Claude Code${who}…`, click: () => installHooks(true, acc.id) };
+  });
 }
 
 // Primeira execução do app instalado: liga a inicialização e oferece os hooks
@@ -431,19 +500,26 @@ function updateMenuItem() {
 
 function buildTrayMenu() {
   return Menu.buildFromTemplate([
-    { label: 'Mostrar / esconder', click: () => (win.isVisible() ? win.hide() : showWindow()) },
+    { label: 'Abrir o painel', click: openFull },
+    { label: 'Mostrar / esconder', click: () => (win.isVisible() ? win.hide() : raiseWindow()) },
     { label: 'Configurações…', click: openSettings },
     updateMenuItem(),
     { type: 'separator' },
     { label: 'Sempre visível', type: 'checkbox', checked: !!cfg.alwaysOnTop, click: () => setPref({ alwaysOnTop: !cfg.alwaysOnTop }) },
     {
       label: 'Posição',
-      submenu: [['right', 'Direita'], ['left', 'Esquerda'], ['top', 'Topo (centro)']].map(([v, label]) => ({
+      submenu: [['right', 'Direita'], ['left', 'Esquerda'], ['top', 'Topo (centro)'], ['bottom', 'Inferior (centro)']].map(([v, label]) => ({
         label, type: 'radio', checked: (cfg.side || 'right') === v, click: () => setPref({ side: v }),
       })),
     },
     { label: 'Recolhido', type: 'checkbox', checked: !!cfg.collapsed, enabled: !autoHideOn(), click: () => setPref({ collapsed: !cfg.collapsed }) },
-    { label: 'Ocultar automaticamente (abre com o mouse)', type: 'checkbox', checked: autoHideOn(), enabled: !!cfg.snapEdges, click: () => setPref({ autoHide: !cfg.autoHide }) },
+    { label: 'Ocultar automaticamente (abre com o mouse)', type: 'checkbox', checked: !!cfg.autoHide && !!cfg.snapEdges, enabled: !!cfg.snapEdges, click: () => setPref({ autoHide: !cfg.autoHide }) },
+    {
+      label: 'Modo mini',
+      submenu: [['mini', 'Mini (medidores)'], ['edge', 'Escondido na borda (abre com o mouse)']].map(([v, label]) => ({
+        label, type: 'radio', checked: (cfg.miniStyle || 'mini') === v, enabled: v === 'mini' || !!cfg.snapEdges, click: () => setPref({ miniStyle: v }),
+      })),
+    },
     { label: 'Grudar nas bordas', type: 'checkbox', checked: !!cfg.snapEdges, click: () => setPref({ snapEdges: !cfg.snapEdges }) },
     { label: 'Monitor', submenu: displayList().map((m) => ({ label: m.label, type: 'radio', checked: m.id === disp().id, click: () => setPref({ displayId: m.id }) })) },
     { label: 'Iniciar com o Windows', type: 'checkbox', checked: startupEnabled(), click: () => setStartup(!startupEnabled()) },
@@ -455,7 +531,7 @@ function buildTrayMenu() {
       })),
     },
     { type: 'separator' },
-    hooksMenuItem(),
+    ...hooksMenuItem(),
     { type: 'separator' },
     { label: 'Abrir pasta de dados', click: () => shell.openPath(S.STATE_DIR) },
     { label: 'Sair', click: () => { app.isQuitting = true; app.quit(); } },
@@ -477,14 +553,14 @@ function setPref(patch) {
   // solto não tem auto-ocultar: desligar a borda desliga o auto-ocultar
   if (patch.snapEdges === false) patch = { ...patch, autoHide: false };
   if (patch.autoHide === true && !(patch.snapEdges ?? cfg.snapEdges)) { const { autoHide, ...r } = patch; patch = r; }
-  if (autoHideOn() && 'collapsed' in patch && !('autoHide' in patch) && !('snapEdges' in patch)) {
+  if (autoHideOn() && 'collapsed' in patch && !('autoHide' in patch) && !('snapEdges' in patch) && !('miniStyle' in patch)) {
     const { collapsed, ...rest } = patch;
     if (Object.keys(rest).length) cfg = S.saveConfig(rest);
     peek(!collapsed);
     if (tray) tray.setContextMenu(buildTrayMenu());
     return;
   }
-  if ('autoHide' in patch) peeking = false;
+  if ('autoHide' in patch || 'miniStyle' in patch) peeking = false;
   cfg = S.saveConfig(patch);
   applyWindowPrefs();
   if (tray) tray.setContextMenu(buildTrayMenu());
@@ -542,19 +618,25 @@ function scheduleTick(delay = 60) {
   tickTimer = setTimeout(() => { tickTimer = null; tick(); }, wait);
 }
 
+const watchers = new Map(); // pasta normalizada -> FSWatcher
 function startWatchers() {
-  const watch = (dir, opts, filter) => {
+  const watch = (dir, opts, filter, create = true) => {
+    const k = S.normPath(dir);
+    if (watchers.has(k)) return;
     try {
-      fs.mkdirSync(dir, { recursive: true });
+      if (create) fs.mkdirSync(dir, { recursive: true });
+      else if (!fs.existsSync(dir)) return;
       const w = fs.watch(dir, opts, (_ev, file) => { if (!file || filter(String(file))) scheduleTick(); });
       w.on('error', () => {});
+      watchers.set(k, w);
     } catch (e) {
       console.error('watch', dir, e.message);
     }
   };
-  // sessions/, pending/, answers/, ratelimits.json; ignora o que o próprio monitor grava
+  // sessions/, pending/, answers/, ratelimits*.json; ignora o que o próprio monitor grava
   watch(S.STATE_DIR, { recursive: true }, (f) => !/heartbeat|usage-cache|config.json|.tmp$/.test(f));
-  watch(S.FILES.projects, { recursive: true }, (f) => f.endsWith('.jsonl'));
+  // transcripts de cada conta (a principal é criada se faltar; as extras só se existirem)
+  for (const acc of accounts()) watch(path.join(acc.dir, 'projects'), { recursive: true }, (f) => f.endsWith('.jsonl'), acc.main);
 }
 
 // Som quando uma sessão termina de responder (Trabalhando -> Pronto)
@@ -582,6 +664,7 @@ async function tick() {
     cfg = S.loadConfig();
     const state = await C.collect();
     state.config.collapsed = effCollapsed();
+    state.config.edge = edgeOn();
     state.update = U.state();
     lastState = state;
     if (win && !win.isDestroyed()) win.webContents.send('state', state);
@@ -611,7 +694,7 @@ ipcMain.handle('get-state', () => lastState);
 // ---------- configurações ----------
 const THEMES = ['black', 'graphite', 'midnight', 'amethyst', 'forest', 'wine', 'ocean', 'light', 'coffee', 'amber', 'rose', 'indigo', 'sky', 'rust', 'neon', 'sand'];
 const CARD_KEYS = ['activity', 'context', 'stats', 'spark', 'buttons', 'footer'];
-const WINDOW_KEYS = ['alwaysOnTop', 'side', 'collapsed', 'autoHide', 'snapEdges', 'displayId', 'theme'];
+const WINDOW_KEYS = ['alwaysOnTop', 'side', 'collapsed', 'autoHide', 'snapEdges', 'displayId', 'theme', 'miniStyle'];
 const BOOL_KEYS = ['autoUpdate', 'alwaysOnTop', 'collapsed', 'autoHide', 'snapEdges', 'autoApprove', 'autoContinue', 'usageApi', 'questionsInMonitor', 'permissionsInMonitor'];
 const NUM_KEYS = {
   soundVolume: [0, 100],
@@ -623,7 +706,39 @@ const ALERT_NUM = { contextWarnPct: [10, 100], contextCritPct: [10, 100], limitW
 ipcMain.handle('get-settings', () => {
   const c = S.loadConfig();
   const { sessionAutoApprove, sessionAutoContinue, dismissedSessions, pos, miniPos, packagedInit, ...rest } = c;
-  return { cfg: { ...rest, displayId: disp().id }, displays: displayList(), startup: startupEnabled(), hooks: H.status(HOOKS_DIR), dataDir: S.STATE_DIR, version: app.getVersion(), update: U.state() };
+  const accs = S.accountList(c).map((a) => ({
+    id: a.id, main: !!a.main, name: a.name, dir: a.dir, scheme: a.scheme,
+    hooks: H.status(HOOKS_DIR, a.dir), login: fs.existsSync(path.join(a.dir, '.credentials.json')),
+  }));
+  return {
+    cfg: { ...rest, displayId: disp().id }, displays: displayList(), startup: startupEnabled(), hooks: H.status(HOOKS_DIR), dataDir: S.STATE_DIR, version: app.getVersion(), update: U.state(),
+    accounts: accs, detected: detectAccountDirs(accs), schemes: Object.entries(SCHEMES).map(([id, v]) => [id, v.label]),
+  };
+});
+
+// Outras pastas de configuração do Claude Code na pasta do usuário (ex.: ~/.claude-codium)
+function detectAccountDirs(known) {
+  const have = new Set(known.map((a) => S.normPath(a.dir)));
+  const out = [];
+  try {
+    for (const f of fs.readdirSync(S.HOME)) {
+      if (!/^\.claude/i.test(f) || /^\.claude-monitor$/i.test(f)) continue;
+      const dir = path.join(S.HOME, f);
+      if (have.has(S.normPath(dir))) continue;
+      try {
+        if (!fs.statSync(dir).isDirectory()) continue;
+        if (fs.existsSync(path.join(dir, '.credentials.json')) || fs.existsSync(path.join(dir, 'projects'))) out.push(dir);
+      } catch {}
+    }
+  } catch {}
+  return out;
+}
+ipcMain.handle('pick-account-dir', async () => {
+  const r = await dialog.showOpenDialog(settingsWin && !settingsWin.isDestroyed() ? settingsWin : undefined, {
+    title: 'Pasta de configuração do Claude Code da outra conta (CLAUDE_CONFIG_DIR)',
+    defaultPath: S.HOME, properties: ['openDirectory', 'showHiddenFiles'],
+  });
+  return r.canceled ? null : r.filePaths[0] || null;
 });
 
 ipcMain.handle('save-settings', (_e, patch = {}) => {
@@ -631,7 +746,29 @@ ipcMain.handle('save-settings', (_e, patch = {}) => {
   const errors = {};
   const num = (v, [lo, hi]) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : null; };
   for (const k of BOOL_KEYS) if (k in patch) out[k] = !!patch[k];
-  if ('side' in patch) out.side = ['left', 'right', 'top'].includes(patch.side) ? patch.side : 'right';
+  if ('side' in patch) out.side = ['left', 'right', 'top', 'bottom'].includes(patch.side) ? patch.side : 'right';
+  if ('miniStyle' in patch) out.miniStyle = patch.miniStyle === 'edge' ? 'edge' : 'mini';
+  // contas: nome, pasta de configuração do Claude Code e o app (VS Code ou VSCodium)
+  if (patch.mainAccount && typeof patch.mainAccount === 'object') {
+    const m = {};
+    if ('name' in patch.mainAccount) m.name = String(patch.mainAccount.name || '').trim().slice(0, 40) || 'Principal';
+    if ('scheme' in patch.mainAccount) m.scheme = SCHEMES[patch.mainAccount.scheme] ? patch.mainAccount.scheme : 'vscode';
+    if (Object.keys(m).length) out.mainAccount = m;
+  }
+  if (Array.isArray(patch.accounts)) {
+    const list = [];
+    const bad = [];
+    for (const a of patch.accounts) {
+      const dir = String(a?.dir || '').trim();
+      if (!dir) continue;
+      if (!path.isAbsolute(dir) || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) { bad.push(dir); continue; }
+      if (S.normPath(dir) === S.normPath(S.CLAUDE_DIR)) { bad.push(`${dir} (é a conta principal)`); continue; }
+      if (list.some((x) => S.normPath(x.dir) === S.normPath(dir))) continue;
+      list.push({ name: String(a.name || '').trim().slice(0, 40) || path.basename(dir), dir, scheme: SCHEMES[a.scheme] ? a.scheme : 'vscode' });
+    }
+    if (bad.length) errors.accounts = `Pasta inválida: ${bad.join(' · ')}`;
+    out.accounts = list;
+  }
   if ('displayId' in patch) { const id = Number(patch.displayId); if (screen.getAllDisplays().some((d) => d.id === id)) out.displayId = id; }
   if ('theme' in patch) out.theme = THEMES.includes(patch.theme) ? patch.theme : 'black';
   if (patch.cards && typeof patch.cards === 'object') {
@@ -655,6 +792,7 @@ ipcMain.handle('save-settings', (_e, patch = {}) => {
     else out.autoApproveExclude = list;
   }
   if ('startup' in patch) setStartup(!!patch.startup);
+  if ('accounts' in out) setTimeout(startWatchers, 0);
 
   const winPatch = {};
   for (const k of WINDOW_KEYS) if (k in out) { winPatch[k] = out[k]; delete out[k]; }
@@ -668,19 +806,22 @@ ipcMain.handle('open-settings', () => { openSettings(); return true; });
 ipcMain.handle('focus-session', async (_e, { sessionId, entrypoint }) => {
   if (!/^[0-9a-f-]{36}$/i.test(String(sessionId))) return { ok: false };
   if (!/vscode/i.test(entrypoint || '')) return { ok: false, msg: 'Essa sessão não é do VS Code: abra-a no próprio Claude' };
-  try { await shell.openExternal(`vscode://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}`); return { ok: true }; }
-  catch (e) { return { ok: false, msg: 'Não deu para abrir o VS Code' }; }
+  const sc = sessionScheme(sessionId);
+  try { await shell.openExternal(`${sc}://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}`); return { ok: true }; }
+  catch (e) { return { ok: false, msg: `Não deu para abrir o ${SCHEMES[sc].label}` }; }
 });
 ipcMain.on('drag-start', (_e, p) => startDrag(p?.x || 0, p?.y || 0));
 ipcMain.on('drag-end', () => stopDrag());
 ipcMain.handle('update-check', () => { U.check(); return U.state(); });
 ipcMain.handle('update-install', () => U.install());
-ipcMain.handle('hooks-install', async () => { await installHooks(false); return H.status(HOOKS_DIR); });
-ipcMain.handle('hooks-uninstall', async () => { await uninstallHooks(); return H.status(HOOKS_DIR); });
+ipcMain.handle('hooks-install', async (_e, accountId) => { await installHooks(false, accountId || 'main'); return H.status(HOOKS_DIR, accountById(accountId).dir); });
+ipcMain.handle('hooks-uninstall', async (_e, accountId) => { await uninstallHooks(accountId || 'main'); return H.status(HOOKS_DIR, accountById(accountId).dir); });
 ipcMain.handle('open-data-dir', () => { shell.openPath(S.STATE_DIR); return true; });
 ipcMain.handle('set-pref', (_e, patch) => {
   const allowed = {};
-  for (const k of ['alwaysOnTop', 'side', 'collapsed', 'autoHide', 'snapEdges']) if (k in patch) allowed[k] = patch[k];
+  for (const k of ['alwaysOnTop', 'side', 'collapsed', 'autoHide', 'snapEdges', 'miniStyle']) if (k in patch) allowed[k] = patch[k];
+  if ('side' in allowed && !['left', 'right', 'top', 'bottom'].includes(allowed.side)) delete allowed.side;
+  if ('miniStyle' in allowed) allowed.miniStyle = allowed.miniStyle === 'edge' ? 'edge' : 'mini';
   if ('autoHide' in allowed) allowed.autoHide = !!allowed.autoHide;
   if ('snapEdges' in allowed) allowed.snapEdges = !!allowed.snapEdges;
   setPref(allowed);
@@ -707,12 +848,13 @@ const SCRIPTS_DIR = app.isPackaged
   ? path.join(process.resourcesPath, 'app.asar.unpacked', 'scripts')
   : path.join(__dirname, 'scripts');
 
-function typeInVsCode(command, text) {
+function typeInVsCode(command, text, scheme = 'vscode') {
   return new Promise((resolve) => {
     const { execFile } = require('child_process');
     const args = [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
       '-File', path.join(SCRIPTS_DIR, 'send-to-vscode.ps1'), '-Command', command,
+      '-Process', SCHEMES[scheme]?.proc || 'Code',
     ];
     if (text) args.push('-TextB64', Buffer.from(text, 'utf8').toString('base64'));
     execFile('powershell.exe', args, { windowsHide: true, timeout: 15000 }, (err) => resolve(err ? (err.code ?? 1) : 0));
@@ -748,9 +890,10 @@ async function sendToSession(sessionId, command, entrypoint, topic = '', more = 
   const line = topic ? `${command} ${topic}` : command;
   const extra = { line, ...more };
   if (/vscode/i.test(entrypoint || '')) {
+    const sc = sessionScheme(sessionId);
     try {
-      await shell.openExternal(`vscode://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}`);
-      const code = await typeInVsCode(command, topic);
+      await shell.openExternal(`${sc}://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}`);
+      const code = await typeInVsCode(command, topic, sc);
       if (code === 0) return { ok: true, mode: 'sent', ...extra };
       console.error('send-to-vscode saiu com', code);
     } catch (e) {
@@ -852,15 +995,23 @@ ipcMain.handle('mini-height', (_e, sz) => {
 app.whenReady().then(() => {
   createWindow();
   tray = new Tray(makeTrayIcon());
+  if (!app.isPackaged) global.monitorDev = { tray, BrowserWindow, screen }; // testes em desenvolvimento (inspector)
   tray.setToolTip('Claude Monitor');
   tray.setContextMenu(buildTrayMenu());
   // Clique na bandeja: oculto → abre o monitor pequeno na lateral; pequeno → expande; expandido → oculta.
+  // No Windows um duplo clique chega como clique + duplo clique + clique: o clique simples
+  // espera um instante para ver se vem o duplo, e o clique que fecha o duplo é ignorado.
+  let clickTimer = null;
+  let lastDbl = 0;
   tray.on('click', () => {
-    if (!win.isVisible()) {
-      if (!effCollapsed()) setPref({ collapsed: true });
-      showWindow();
-    } else if (effCollapsed()) setPref({ collapsed: false });
-    else win.hide();
+    if (Date.now() - lastDbl < 600) return;
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(() => { clickTimer = null; trayClick(); }, 250);
+  });
+  tray.on('double-click', () => {
+    lastDbl = Date.now();
+    clearTimeout(clickTimer); clickTimer = null;
+    openFull();
   });
   screen.on('display-metrics-changed', applyWindowPrefs);
   screen.on('display-removed', applyWindowPrefs);

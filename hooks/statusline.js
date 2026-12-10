@@ -19,7 +19,9 @@ process.stdin.on('end', () => {
       resets_at: w.resets_at ?? w.resetsAt ?? null,
     };
     if (rl.five_hour || rl.seven_day) {
-      S.writeJSON(S.FILES.ratelimits, {
+      // cada conta (pasta de configuração) tem o seu arquivo: o transcript diz de qual pasta é
+      const dir = S.configDirOfTranscript(d.transcript_path) || S.CLAUDE_DIR;
+      S.writeJSON(S.ratelimitsFile(dir), {
         source: 'statusline', updated: Date.now(),
         five_hour: norm(rl.five_hour), seven_day: norm(rl.seven_day),
       });

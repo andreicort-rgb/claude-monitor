@@ -71,3 +71,14 @@ textarea { width: 100%; min-height: 150px; resize: vertical; font: 11.5px/1.5 "C
   background: linear-gradient(135deg, var(--c1) 50%, var(--c2) 50%);
 }
 .sw.sel { border-color: var(--text); box-shadow: 0 0 0 2px var(--accent); }
+
+/* contas */
+.row.acc { flex-wrap: wrap; }
+.row.acc .lbl small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+input.acc-name {
+  background: var(--input-bg); color: var(--text); border: 1px solid transparent; border-radius: 6px;
+  font: inherit; font-weight: 500; padding: 2px 6px; margin-left: -6px; width: 100%; max-width: 220px;
+}
+input.acc-name:hover { border-color: var(--line); }
+input.acc-name:focus { outline: none; border-color: var(--accent); }
+.row.acc .btn { padding: 4px 9px; }

@@ -158,15 +158,18 @@
       s.model ? `<b>Modelo</b> ${esc(shortModel(s.model))}` : '',
       s.effort ? `<b>Esforço</b> ${esc(s.effort)}` : '',
       s.project ? `<b>Projeto</b> ${esc(s.project)}` : '',
-      s.entrypoint ? `<b>Onde</b> ${esc(/vscode/i.test(s.entrypoint) ? 'VS Code' : /desktop/i.test(s.entrypoint) ? 'app desktop' : s.entrypoint)}` : '',
+      s.account ? `<b>Conta</b> ${esc(s.account)}` : '',
+      s.entrypoint ? `<b>Onde</b> ${esc(/vscode/i.test(s.entrypoint) ? (s.scheme === 'vscodium' ? 'VSCodium' : 'VS Code') : /desktop/i.test(s.entrypoint) ? 'app desktop' : s.entrypoint)}` : '',
       s.lastPrompt ? `<b>Último pedido</b> ${esc(String(s.lastPrompt).slice(0, 140))}` : '',
     ].filter(Boolean).join('\n');
     const flag = effortFlag(s);
     const flagHtml = flag ? `<span class="effort-flag ${flag}" title="Opus com effort ${esc(s.effort)}: consumo alto por resposta">⚡ ${esc(s.effort.toUpperCase())}</span>` : '';
     const tip = s.lastPrompt ? `Último pedido: ${s.lastPrompt}` : s.title;
+    const accHtml = s.account ? `<span class="acc-chip" title="Conta do Claude: ${esc(s.account)}">${esc(s.account)}</span>` : '';
     return `<div class="card ${s.status}" data-id="${esc(s.id)}">
       <div class="card-top">
         <span class="title" title="${esc(tip)}">${esc(s.title)}</span>
+        ${accHtml}
         ${flagHtml}
         <span class="info" data-tip="${esc(infoTip)}">?</span>
         <span class="status ${s.status}"><span class="dot"></span>${STATUS[s.status] || s.status}</span>
@@ -204,23 +207,39 @@
   function render() {
     if (!state) return;
     const { limits, sessions, config } = state;
+    const horiz = config.side === 'top' || config.side === 'bottom';
     document.body.classList.toggle('collapsed', !!config.collapsed);
     document.body.classList.toggle('left', config.side === 'left');
-    document.body.classList.toggle('top', config.side === 'top');
+    document.body.classList.toggle('top', horiz); // layout horizontal (topo e inferior)
+    document.body.classList.toggle('bottom', config.side === 'bottom');
+    // modo mini "escondido na borda": só uma tira fina
+    document.body.classList.toggle('edge', !!config.edge && !!config.collapsed);
     document.body.classList.toggle('free', config.snapEdges === false);
     document.body.dataset.theme = config.theme || 'black';
     $('btnDock').classList.toggle('on', config.snapEdges !== false);
     $('btnDock').title = config.snapEdges !== false ? 'Grudado na borda: clique para soltar' : 'Solto: clique para grudar na borda';
-    $('btnAutoHide').classList.toggle('on', !!config.autoHide);
+    $('btnAutoHide').classList.toggle('on', !!config.autoHide || !!config.edge);
     $('btnAutoHide').classList.toggle('off', config.snapEdges === false);
     $('btnAutoHide').title = config.snapEdges === false ? 'Ocultar automaticamente: só com a janela grudada na borda'
-      : config.autoHide ? 'Ocultar automaticamente (ligado)' : 'Ocultar automaticamente (desligado)';
+      : config.edge ? 'Escondido na borda (ligado): clique para voltar ao mini com medidores'
+        : config.autoHide ? 'Ocultar automaticamente (ligado)' : 'Ocultar automaticamente (desligado)';
     $('btnPin').classList.toggle('on', !!config.alwaysOnTop);
     $('btnPin').title = config.alwaysOnTop ? 'Sempre visível (ligado)' : 'Sempre visível (desligado)';
     $('defaultAuto').checked = !!config.autoApprove;
 
-    renderGauge($('g5h'), limits.fiveHour, 'Sessão 5h', false);
-    renderGauge($('g7d'), limits.sevenDay, 'Semana', true);
+    // uma linha de medidores por conta (com mais de uma conta configurada)
+    const accs = state.accounts && state.accounts.length > 1 ? state.accounts : [{ id: 'main', name: '', limits }];
+    const multi = accs.length > 1;
+    $('gaugesWrap').innerHTML = accs.map((a, i) => {
+      const err = multi && a.limits.error && !/429|pausa|Aguardando/i.test(a.limits.error) && a.limits.source !== 'estimate' && i > 0
+        ? `<small title="${esc(a.limits.error)}">${esc(a.limits.error)}</small>` : '';
+      return `${multi ? `<div class="acc-name"><span>${esc(a.name)}</span>${err}</div>` : ''}
+        <div class="gauges"><div class="gauge-box" data-g="${i}-5"></div><div class="gauge-box" data-g="${i}-7"></div></div>`;
+    }).join('');
+    accs.forEach((a, i) => {
+      renderGauge(document.querySelector(`[data-g="${i}-5"]`), a.limits.fiveHour, 'Sessão 5h', false);
+      renderGauge(document.querySelector(`[data-g="${i}-7"]`), a.limits.sevenDay, 'Semana', true);
+    });
     // sem aviso de pausa da API: o valor segue estimado pelos tokens (≈) até a próxima leitura
     const src = limits.source === 'statusline' ? 'statusline' : limits.source === 'api' ? 'API de uso' : limits.source === 'estimate' ? '≈ estimado pelos tokens' : 'sem fonte';
     const srcTxt = limits.updated ? `${limits.source === 'estimate' ? src : `fonte: ${src}`} · ${ago(limits.updated)}` : '';
@@ -235,16 +254,23 @@
     $('hint').textContent = state.hooksInstalled ? '' : 'Hooks não instalados: status e perguntas ficam limitados. Rode "npm run install-hooks".';
 
     // recolhido
-    $('m5h').innerHTML = gaugeSVG(limits.fiveHour?.pct, { size: 54, stroke: 6, mini: true, est: !!limits.fiveHour?.estimated }) + '5h';
-    $('m7d').innerHTML = gaugeSVG(limits.sevenDay?.pct, { size: 54, stroke: 6, mini: true, est: !!limits.sevenDay?.estimated }) + 'sem';
+    const abbr = (n) => esc(String(n || '').slice(0, 4));
+    $('miniGauges').innerHTML = accs.map((a) => {
+      const l = a.limits;
+      return `<div class="mini-acc" title="${esc(a.name || '')}">
+        ${multi ? `<div class="mini-acc-name">${abbr(a.name)}</div>` : ''}
+        <div class="mini-gauge">${gaugeSVG(l.fiveHour?.pct, { size: 54, stroke: 6, mini: true, est: !!l.fiveHour?.estimated })}5h</div>
+        <div class="mini-gauge">${gaugeSVG(l.sevenDay?.pct, { size: 54, stroke: 6, mini: true, est: !!l.sevenDay?.estimated })}sem</div>
+      </div>`;
+    }).join('');
     $('miniSessions').innerHTML = sessions.map((s) =>
       `<div class="mini-dot ${s.status} ${effortFlag(s) ? 'eff-' + effortFlag(s) : ''}" title="${esc(s.title)} · ${STATUS[s.status] || ''}${s.effort ? ' · effort ' + esc(s.effort) : ''}" style="background:${STATUS_COLOR[s.status]}"></div>`).join('');
 
     renderUpdate(state.update);
     renderModal();
     // Topo: a janela fica com a altura do conteúdo (card mais alto ou coluna dos medidores)
-    if (config.side !== 'top') { document.body.style.removeProperty('--gmax'); document.body.style.removeProperty('--gcol'); }
-    if (config.side === 'top' && !config.collapsed) requestAnimationFrame(() => {
+    if (!horiz) { document.body.style.removeProperty('--gmax'); document.body.style.removeProperty('--gcol'); }
+    if (horiz && !config.collapsed) requestAnimationFrame(() => {
       const top = $('panel').getBoundingClientRect().top;
       const cards = [...document.querySelectorAll('#sessions .card, #sessions .empty')];
       const tallest = Math.max(0, ...cards.map((c) => c.scrollHeight + 2));
@@ -260,7 +286,7 @@
       const w = last ? last.getBoundingClientRect().right + box.scrollLeft - pl + 10 : 0;
       api.setTopHeight?.({ h: Math.ceil(Math.max(left, right)), w: Math.ceil(w) });
     });
-    if (config.side !== 'top' && !config.collapsed) requestAnimationFrame(() => {
+    if (!horiz && !config.collapsed) requestAnimationFrame(() => {
       const top = $('panel').getBoundingClientRect().top;
       const box = $('sessions');
       const last = box.lastElementChild;
@@ -268,9 +294,9 @@
       const hint = $('hint').textContent ? $('hint').getBoundingClientRect().height : 0;
       api.setSideHeight?.(Math.ceil(end - top + 10 + hint));
     });
-    if (config.collapsed) requestAnimationFrame(() => {
+    if (config.collapsed && !config.edge) requestAnimationFrame(() => {
       const r = $('panel').getBoundingClientRect();
-      api.setMiniHeight?.({ w: Math.ceil(r.width), h: Math.ceil(r.height), top: config.side === 'top' });
+      api.setMiniHeight?.({ w: Math.ceil(r.width), h: Math.ceil(r.height), top: horiz });
     });
   }
 
@@ -424,8 +450,8 @@
   $('btnSettings').addEventListener('click', () => api.openSettings?.());
   $('miniUpdate').addEventListener('click', () => api.installUpdate?.());
   $('btnPin').addEventListener('click', () => api.setPref({ alwaysOnTop: !state.config.alwaysOnTop }));
-  // direita -> esquerda -> topo -> direita
-  $('btnSide').addEventListener('click', () => api.setPref({ side: { right: 'left', left: 'top', top: 'right' }[state.config.side] || 'right' }));
+  // direita -> esquerda -> topo -> inferior -> direita
+  $('btnSide').addEventListener('click', () => api.setPref({ side: { right: 'left', left: 'top', top: 'bottom', bottom: 'right' }[state.config.side] || 'right' }));
   api.onPlaySound?.((p) => window.playMonitorSound?.(p.name, p.volume));
   $('btnCollapse').addEventListener('click', () => api.setPref({ collapsed: true }));
   $('btnExpand').addEventListener('click', () => api.setPref({ collapsed: false }));
@@ -437,7 +463,7 @@
     const ids = new Set(s.pending.map((p) => p.id));
     for (const id of [...dismissed]) if (!ids.has(id)) dismissed.delete(id);
     // só redesenha se algo visível mudou (as idades "x s atrás" andam pelo ciclo de 2 s)
-    const sig = JSON.stringify([s.sessions, s.pending, s.limits, s.config, Math.floor(s.now / 2000)]);
+    const sig = JSON.stringify([s.sessions, s.pending, s.limits, s.accounts, s.config, Math.floor(s.now / 2000)]);
     state = s;
     if (sig === lastSig) return;
     lastSig = sig;
@@ -453,7 +479,11 @@
   }, true);
   api.onPrefs?.((p) => { if (state) { state.config = { ...state.config, ...p }; render(); } });
   $('btnDock').addEventListener('click', () => api.setPref({ snapEdges: state.config.snapEdges === false }));
-  $('btnAutoHide').addEventListener('click', () => { if (state.config.snapEdges !== false) api.setPref({ autoHide: !state.config.autoHide }); });
+  $('btnAutoHide').addEventListener('click', () => {
+    if (state.config.snapEdges === false) return;
+    if (state.config.miniStyle === 'edge') api.setPref({ miniStyle: 'mini' });
+    else api.setPref({ autoHide: !state.config.autoHide });
+  });
 
   // Tooltip do "?": versão, modelo, esforço…
   document.addEventListener('mouseover', (e) => {
@@ -500,7 +530,7 @@
   window.addEventListener('blur', () => api.pointerHeld?.(false));
   // Topo: a roda do mouse rola os cards na horizontal
   $('sessions').addEventListener('wheel', (e) => {
-    if (state?.config?.side !== 'top' || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    if (!['top', 'bottom'].includes(state?.config?.side) || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
     const box = $('sessions');
     if (box.scrollWidth <= box.clientWidth) return;
     // dentro de um card que rola na vertical, deixa rolar o card

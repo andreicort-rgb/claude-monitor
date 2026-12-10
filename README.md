@@ -15,9 +15,12 @@ Painel lateral discreto (Electron) para acompanhar o consumo do Claude Code.
   - chave **autoaprovar** por sessão (ligada por padrão; a chave "auto padrão" vale para sessões novas).
 - **Modal de perguntas**: quando o Claude usa uma pergunta de múltipla escolha, ela aparece no painel e você responde ali. "Responder no Claude" devolve a pergunta para a janela do Claude.
 - **Modal de aprovação** quando a autoaprovação está desligada ou o comando casa com uma regra de proteção.
-- Botões: configurações (engrenagem), sempre visível (alfinete), trocar de posição (direita → esquerda → topo), recolher (modo mini), esconder (fica na bandeja).
-- **Posição Topo**: o modo mini vira uma faixa horizontal no centro do topo e o painel mostra os cards lado a lado.
+- Botões: configurações (engrenagem), sempre visível (alfinete), trocar de posição (direita → esquerda → topo → inferior), recolher (modo mini), esconder (fica na bandeja).
+- **Posição Topo e Inferior**: o modo mini vira uma faixa horizontal no centro da borda e o painel mostra os cards lado a lado.
 - **Ocultar automaticamente**: fica no modo mini e o painel desliza para fora da borda ao passar o mouse (só com "Grudar nas bordas").
+- **Modo mini: Mini ou Escondido na borda**: no modo escondido fica só uma tira fina na borda da tela; encoste o mouse nela (ou na barra de tarefas logo abaixo, na posição Inferior) para abrir o painel, que se esconde de novo quando o mouse sai.
+- **Várias contas do Claude**: cada conta do Claude Code usa uma pasta de configuração própria (`CLAUDE_CONFIG_DIR`, ex.: o VS Code numa conta e o VSCodium em outra). Em Configurações → Contas do Claude, adicione a pasta da outra conta: o painel mostra os medidores de 5 h e da semana de cada conta, os cards ganham o nome da conta e os hooks são instalados no `settings.json` de cada uma. Cada conta diz onde as sessões abrem (VS Code ou VSCodium) para o clique no card, /compact, /clear e retomar.
+- **Bandeja**: clique abre o mini (já na frente das outras janelas, mesmo sem "sempre visível"), o segundo clique expande e o terceiro esconde; se o painel estiver atrás de outra janela, o clique só o traz para a frente. Duplo clique abre o painel completo.
 - **Grudar nas bordas** desligado: arraste o painel e o modo mini para onde quiser; cada um lembra a posição.
 - **Som** quando uma sessão termina de responder: 12 opções (Sino, Gota, Acorde, Marimba, Harpa, Tigela…), com volume.
 - **Configurações** numa janela própria (engrenagem ou menu da bandeja); as mudanças valem na hora.
