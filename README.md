@@ -2,7 +2,7 @@
 
 Painel lateral discreto (Electron) para acompanhar o consumo do Claude Code.
 
-**Download:** [instalador para Windows (.exe)](https://github.com/andreicort-rgb/claude-monitor/releases/latest). Precisa do Node.js 18+ instalado, porque os hooks rodam com ele.
+**Download:** [instalador para Windows (.exe)](https://github.com/andreicort-rgb/claude-monitor/releases/latest). A partir da 2.4.0 os hooks são um executável nativo (Rust, pasta `native/`): não precisa mais do Node.js, e cada chamada de hook leva ~30 ms em vez de ~80 ms. Ao atualizar, o monitor troca sozinho os hooks em Node pelo executável (com backup do settings.json).
 
 - **Gauges de 5 h e da semana** em %, de verde a vermelho, com hora (e dia) do reset.
 - **Sessões abertas**, cada uma com:
@@ -38,6 +38,8 @@ Painel lateral discreto (Electron) para acompanhar o consumo do Claude Code.
 ```powershell
 npm run dist
 ```
+
+Precisa do Rust (https://rustup.rs; a toolchain `stable-x86_64-pc-windows-gnu` basta, sem Visual Studio): o `npm run dist` compila antes o hook nativo (`native/`, `npm run build:native`) e o coloca em `resources/native/`. O app copia o executável para `~/.claude-monitor/bin/claude-monitor-hook-<versão>.exe` e os hooks apontam para essa cópia, para a atualização nunca esbarrar num executável em uso. Diagnóstico: com `CLAUDE_MONITOR_HOOK_LOG=<arquivo>` o executável anota cada chamada.
 
 Gera `dist\ClaudeMonitor-Setup-<versão>.exe`. O instalador é por usuário (sem pedir admin), deixa escolher a pasta, cria os atalhos na área de trabalho e no menu Iniciar e abre o monitor no fim. Na primeira vez que o monitor abre, ele já liga o início com o Windows e pergunta se pode registrar os hooks. Pelo menu da bandeja dá para instalar, reinstalar ou remover os hooks e ligar/desligar a inicialização. Os hooks rodam com o Node.js do sistema. O desinstalador remove os hooks e a inicialização. Atualizar instalando por cima mantém os dois.
 

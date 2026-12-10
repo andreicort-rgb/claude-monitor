@@ -204,7 +204,7 @@
       : st === 'other' ? '<span class="tag warn">apontam para outra pasta</span>'
         : '<span class="tag warn">não instalados</span>';
     return `<section class="sec"><h2>Hooks e dados</h2><div class="box">
-      <div class="row"><div class="lbl"><b>Hooks do Claude Code</b><small>Status das sessões, autoaprovação e perguntas no monitor. Mexe no ~/.claude/settings.json, com backup.</small></div>${tag}</div>
+      <div class="row"><div class="lbl"><b>Hooks do Claude Code</b><small>Status das sessões, autoaprovação e perguntas no monitor. Mexe no ~/.claude/settings.json, com backup. ${data.nativeHook ? 'Rodam como executável nativo (sem Node.js).' : 'Rodam com o Node.js.'}</small></div>${tag}</div>
       <div class="row"><div class="btns">
         <button class="btn" data-act="install">${st === 'ok' ? 'Reinstalar' : 'Instalar'} hooks</button>
         ${st === 'none' ? '' : '<button class="btn danger" data-act="uninstall">Remover hooks…</button>'}

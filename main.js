@@ -14,6 +14,58 @@ const HOOKS_DIR = app.isPackaged
   ? path.join(process.resourcesPath, 'app.asar.unpacked', 'hooks')
   : path.join(__dirname, 'hooks');
 
+// Hook nativo (Rust, native/): roda sem Node.js. Os hooks apontam para uma cópia em
+// ~/.claude-monitor/bin com a versão no nome: um .exe em uso (ex.: esperando uma aprovação)
+// fica travado no Windows, e assim a atualização do app nunca esbarra nele.
+const NATIVE_SRC = app.isPackaged
+  ? path.join(process.resourcesPath, 'native', 'claude-monitor-hook.exe')
+  : path.join(__dirname, 'native', 'target', 'release', 'claude-monitor-hook.exe');
+const NATIVE_BIN = path.join(S.STATE_DIR, 'bin');
+let NATIVE_HOOK = null;
+function prepareNativeHook() {
+  try {
+    if (!fs.existsSync(NATIVE_SRC)) return null;
+    fs.mkdirSync(NATIVE_BIN, { recursive: true });
+    const dst = path.join(NATIVE_BIN, `claude-monitor-hook-${app.isPackaged ? app.getVersion() : 'dev'}.exe`);
+    const same = fs.existsSync(dst) && fs.readFileSync(dst).equals(fs.readFileSync(NATIVE_SRC));
+    if (!same) {
+      try { fs.copyFileSync(NATIVE_SRC, dst); } catch (e) { if (!fs.existsSync(dst)) throw e; } // em uso: fica o que já está lá
+    }
+    return dst;
+  } catch (e) {
+    console.error('hook nativo', e.message);
+    return null;
+  }
+}
+// Apaga cópias de versões anteriores que nenhuma conta usa mais (as em uso ficam para depois)
+function cleanupNativeHooks() {
+  if (!NATIVE_HOOK) return;
+  let used = '';
+  for (const acc of accounts()) { try { used += fs.readFileSync(H.settingsOf(acc.dir), 'utf8').toLowerCase(); } catch {} }
+  try {
+    for (const f of fs.readdirSync(NATIVE_BIN)) {
+      if (!/^claude-monitor-hook-.*\.exe$/i.test(f) || f === path.basename(NATIVE_HOOK) || /-dev\.exe$/i.test(f)) continue;
+      if (used.includes(f.toLowerCase())) continue;
+      try { fs.unlinkSync(path.join(NATIVE_BIN, f)); } catch {}
+    }
+  } catch {}
+}
+// App atualizado: hooks deste app (Node ou nativo de outra versão) passam para o nativo atual
+function migrateHooks() {
+  if (!app.isPackaged || !NATIVE_HOOK) return;
+  const fwd = (p) => p.replace(/\\/g, '/').toLowerCase();
+  for (const acc of accounts()) {
+    if (H.status(HOOKS_DIR, acc.dir, NATIVE_HOOK) !== 'other') continue;
+    let txt = '';
+    try { txt = fwd(fs.readFileSync(H.settingsOf(acc.dir), 'utf8')).replace(/\/\//g, '/'); } catch { continue; }
+    if (![HOOKS_DIR, NATIVE_BIN].some((d) => txt.includes(fwd(d)))) continue; // aponta para outra instalação: não mexe
+    try {
+      H.install({ hooksDir: HOOKS_DIR, nativeExe: NATIVE_HOOK, claudeDir: acc.dir });
+      console.log('hooks atualizados para o executável nativo:', acc.dir);
+    } catch (e) { console.error('migrar hooks', acc.dir, e.message); }
+  }
+}
+
 // Apps onde a sessão abre pelo link da extensão: esquema do link e nome do processo da janela
 const SCHEMES = {
   vscode: { label: 'VS Code', proc: 'Code' },
@@ -83,8 +135,8 @@ let lastState = null;
 const seenPending = new Set();
 const alertCooldown = new Map();
 
-// Desenvolvimento: dá para rodar ao lado do app instalado, com outra pasta de dados
-if (!app.isPackaged && process.env.CLAUDE_MONITOR_USERDATA) app.setPath('userData', process.env.CLAUDE_MONITOR_USERDATA);
+// Testes: dá para rodar ao lado do app instalado, com outra pasta de dados
+if (process.env.CLAUDE_MONITOR_USERDATA) app.setPath('userData', process.env.CLAUDE_MONITOR_USERDATA);
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', () => showWindow());
 
@@ -501,7 +553,7 @@ async function installHooks(ask = true, accountId = 'main') {
     if (response !== 0) return;
   }
   try {
-    const log = H.install({ hooksDir: HOOKS_DIR, claudeDir: acc.dir });
+    const log = H.install({ hooksDir: HOOKS_DIR, nativeExe: NATIVE_HOOK, claudeDir: acc.dir });
     dialog.showMessageBox({ type: 'info', title: 'Claude Monitor', message: `Hooks instalados${acc.main ? '' : ` · ${acc.name}`}`, detail: log.join('\n') });
   } catch (e) {
     dialog.showMessageBox({ type: 'error', title: 'Claude Monitor', message: 'Não deu para instalar os hooks', detail: e.message });
@@ -525,7 +577,7 @@ async function uninstallHooks(accountId = 'main') {
 
 function hooksMenuItem() {
   return accounts().map((acc) => {
-    const st = H.status(HOOKS_DIR, acc.dir);
+    const st = H.status(HOOKS_DIR, acc.dir, NATIVE_HOOK);
     const who = acc.main && accounts().length === 1 ? '' : ` (${acc.name})`;
     if (st === 'ok') return { label: `Hooks do Claude Code${who}: instalados`, submenu: [{ label: 'Reinstalar', click: () => installHooks(false, acc.id) }, { label: 'Remover…', click: () => uninstallHooks(acc.id) }] };
     if (st === 'other') return { label: `Hooks${who}: apontam para outra pasta, atualizar…`, click: () => installHooks(true, acc.id) };
@@ -538,7 +590,7 @@ async function firstRun() {
   if (!app.isPackaged || cfg.packagedInit) return;
   cfg = S.saveConfig({ packagedInit: true });
   setStartup(true);
-  if (H.status(HOOKS_DIR) !== 'ok') await installHooks(true);
+  if (H.status(HOOKS_DIR, undefined, NATIVE_HOOK) !== 'ok') await installHooks(true);
 }
 
 function makeTrayIcon() {
@@ -784,10 +836,10 @@ ipcMain.handle('get-settings', () => {
   const { sessionAutoApprove, sessionAutoContinue, dismissedSessions, pos, miniPos, packagedInit, ...rest } = c;
   const accs = S.accountList(c).map((a) => ({
     id: a.id, main: !!a.main, name: a.name, dir: a.dir, scheme: a.scheme,
-    hooks: H.status(HOOKS_DIR, a.dir), login: fs.existsSync(path.join(a.dir, '.credentials.json')),
+    hooks: H.status(HOOKS_DIR, a.dir, NATIVE_HOOK), login: fs.existsSync(path.join(a.dir, '.credentials.json')),
   }));
   return {
-    cfg: { ...rest, displayId: disp().id }, displays: displayList(), startup: startupEnabled(), hooks: H.status(HOOKS_DIR), dataDir: S.STATE_DIR, version: app.getVersion(), update: U.state(),
+    cfg: { ...rest, displayId: disp().id }, displays: displayList(), startup: startupEnabled(), hooks: H.status(HOOKS_DIR, undefined, NATIVE_HOOK), nativeHook: !!NATIVE_HOOK, dataDir: S.STATE_DIR, version: app.getVersion(), update: U.state(),
     accounts: accs, detected: detectAccountDirs(accs), schemes: Object.entries(SCHEMES).map(([id, v]) => [id, v.label]),
   };
 });
@@ -890,8 +942,8 @@ ipcMain.on('drag-start', (_e, p) => startDrag(p?.x || 0, p?.y || 0));
 ipcMain.on('drag-end', () => stopDrag());
 ipcMain.handle('update-check', () => { U.check(); return U.state(); });
 ipcMain.handle('update-install', () => U.install());
-ipcMain.handle('hooks-install', async (_e, accountId) => { await installHooks(false, accountId || 'main'); return H.status(HOOKS_DIR, accountById(accountId).dir); });
-ipcMain.handle('hooks-uninstall', async (_e, accountId) => { await uninstallHooks(accountId || 'main'); return H.status(HOOKS_DIR, accountById(accountId).dir); });
+ipcMain.handle('hooks-install', async (_e, accountId) => { await installHooks(false, accountId || 'main'); return H.status(HOOKS_DIR, accountById(accountId).dir, NATIVE_HOOK); });
+ipcMain.handle('hooks-uninstall', async (_e, accountId) => { await uninstallHooks(accountId || 'main'); return H.status(HOOKS_DIR, accountById(accountId).dir, NATIVE_HOOK); });
 ipcMain.handle('open-data-dir', () => { shell.openPath(S.STATE_DIR); return true; });
 ipcMain.handle('set-pref', (_e, patch) => {
   const allowed = {};
@@ -1069,6 +1121,9 @@ ipcMain.handle('mini-height', (_e, sz) => {
 });
 
 app.whenReady().then(() => {
+  NATIVE_HOOK = prepareNativeHook();
+  migrateHooks();
+  setTimeout(cleanupNativeHooks, 60000);
   createWindow();
   tray = new Tray(makeTrayIcon());
   if (!app.isPackaged) global.monitorDev = { tray, BrowserWindow, screen }; // testes em desenvolvimento (inspector)

@@ -1,0 +1,24 @@
+[package]
+name = "claude-monitor-hook"
+version = "0.1.0"
+edition = "2021"
+description = "Hooks e statusline do Claude Monitor em Rust (sem depender do Node.js)"
+publish = false
+
+[[bin]]
+name = "claude-monitor-hook"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+fancy-regex = "0.14"   # mesma sintaxe dos regex do JS (inclui lookaround) para as regras de proteção
+sha1_smol = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
