@@ -57,7 +57,7 @@ textarea { width: 100%; min-height: 150px; resize: vertical; font: 11.5px/1.5 "C
 .btns { display: flex; gap: 6px; flex-wrap: wrap; }
 .btn { border: 1px solid var(--line); background: var(--bg-card-hi); color: var(--text); border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; }
 .btn:hover { border-color: var(--accent); }
-.btn.danger { color: #f5a3a3; }
+.btn.danger { color: var(--crit-text, #f5a3a3); }
 .tag { font-size: 11px; padding: 2px 8px; border-radius: 20px; }
 .tag.ok { background: rgba(76,195,138,.15); color: var(--ok); }
 .tag.warn { background: rgba(240,180,60,.15); color: var(--warn); }
