@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('monitor', {
   getSettings: () => ipcRenderer.invoke('get-settings'),
   saveSettings: (patch) => ipcRenderer.invoke('save-settings', patch),
   openSettings: () => ipcRenderer.invoke('open-settings'),
+  focusSession: (sessionId, entrypoint) => ipcRenderer.invoke('focus-session', { sessionId, entrypoint }),
   checkUpdate: () => ipcRenderer.invoke('update-check'),
   installUpdate: () => ipcRenderer.invoke('update-install'),
   installHooks: () => ipcRenderer.invoke('hooks-install'),
@@ -29,4 +30,5 @@ contextBridge.exposeInMainWorld('monitor', {
   hide: () => ipcRenderer.invoke('hide'),
   setMiniHeight: (h) => ipcRenderer.invoke('mini-height', h),
   setTopHeight: (h) => ipcRenderer.invoke('top-height', h),
+  setSideHeight: (h) => ipcRenderer.invoke('side-height', h),
 });

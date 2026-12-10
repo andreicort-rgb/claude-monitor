@@ -35,7 +35,7 @@ body.collapsed .mini { display: flex; }
   display: flex; align-items: center; justify-content: space-between;
   padding: 8px 8px 4px 12px;
 }
-.brand { cursor: grab; }
+.brand { cursor: grab; white-space: nowrap; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: .2px; font-size: 12.5px; }
 .logo { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
 .head-actions { display: flex; gap: 1px; }
@@ -51,9 +51,17 @@ body.left #btnCollapse svg, body.left #btnExpand svg { transform: scaleX(-1); }
 /* Gauges */
 .gauges { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 2px 10px 0; }
 .gauge-box {
-  background: var(--bg-card); border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 5px 4px 6px; text-align: center; position: relative;
+  --lim: var(--faint);
+  border: 1px solid color-mix(in srgb, var(--lim) 35%, transparent); border-left: 3px solid var(--lim);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--lim) 16%, transparent), color-mix(in srgb, var(--lim) 5%, transparent) 60%), var(--bg-card);
+  border-radius: var(--radius); padding: 6px 9px 7px; text-align: left; position: relative;
 }
+.lim-num { font-size: 26px; font-weight: 700; line-height: 1.05; color: var(--lim); font-variant-numeric: tabular-nums; letter-spacing: -.5px; margin-top: 1px; }
+.lim-num span { font-size: 14px; font-weight: 600; margin-left: 1px; opacity: .85; }
+.lim-num em { font-style: normal; font-size: 16px; font-weight: 600; opacity: .75; margin-right: 1px; }
+.gauge-box.nodata .lim-num { color: var(--faint); }
+.lim-bar { height: 4px; border-radius: 3px; background: var(--track); overflow: hidden; margin: 4px 0 4px; }
+.lim-bar i { display: block; height: 100%; background: var(--lim); border-radius: 3px; transition: width .6s ease; }
 .gauge-box svg { width: 100%; max-width: var(--gmax, 96px); height: auto; display: block; margin: 0 auto; }
 .g-track { stroke: var(--track); } .g-tick { stroke: var(--tick); } .g-needle { stroke: var(--muted); } .g-hub { fill: var(--text); }
 .g-val { fill: var(--text); } .g-val.none { fill: var(--faint); } .g-lbl { fill: var(--muted); }
@@ -246,7 +254,7 @@ pre.tool-input {
 /* ---------- Posição Topo: mini em faixa horizontal; painel com os cards lado a lado ---------- */
 body.top .panel { border: 1px solid var(--line); border-top: 0; border-radius: 0 0 12px 12px; }
 body.top:not(.collapsed) #full {
-  display: grid; grid-template-columns: var(--gcol, 250px) 1fr; grid-template-rows: auto auto auto 1fr; min-height: 0;
+  display: grid; grid-template-columns: var(--gcol, 272px) 1fr; grid-template-rows: auto auto auto 1fr; min-height: 0;
 }
 body.top .head { grid-column: 1; grid-row: 1; }
 body.top .gauges { grid-column: 1; grid-row: 2; }
@@ -299,3 +307,13 @@ body.top .update-bar { grid-column: 1; grid-row: 4; align-self: end; margin: 0 1
 .tip b { color: var(--muted); font-weight: 500; }
 body.dragging, body.dragging * { cursor: grabbing !important; }
 #btnDock.on { color: var(--accent); }
+
+/* lateral: o painel termina no último card */
+body:not(.top):not(.collapsed) .panel { border-bottom: 1px solid var(--line); }
+body:not(.top):not(.left):not(.collapsed) .panel { border-radius: 0 0 0 12px; }
+body.left:not(.top):not(.collapsed) .panel { border-radius: 0 0 12px 0; }
+body.free:not(.collapsed) .panel { border-radius: 12px; }
+.card { cursor: pointer; }
+.card:hover { filter: brightness(1.08); }
+#btnAutoHide.on { color: var(--accent); }
+#btnAutoHide.off { opacity: .35; cursor: default; }

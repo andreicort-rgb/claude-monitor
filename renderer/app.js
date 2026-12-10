@@ -79,7 +79,15 @@
       const when = weekly ? `${DIAS[d.getDay()]} ${hhmm(d)}` : hhmm(d);
       reset = `reseta ${when}<small>em ${until(w.resetsAt - Date.now())}</small>`;
     } else if (w) reset = '<small>reset desconhecido</small>';
-    el.innerHTML = `<div class="gauge-label">${label}</div>${gaugeSVG(w?.pct, { est: !!w?.estimated })}<div class="gauge-reset">${reset}</div>`;
+    const has = w && w.pct != null;
+    const v = has ? clamp(w.pct, 0, 100) : 0;
+    const col = has ? heat(v) : 'var(--faint)';
+    el.style.setProperty('--lim', col);
+    el.classList.toggle('nodata', !has);
+    el.innerHTML = `<div class="gauge-label">${label}</div>
+      <div class="lim-num">${has ? `${w.estimated ? '<em>≈</em>' : ''}${Math.round(v)}<span>%</span>` : '—'}</div>
+      <div class="lim-bar"><i style="width:${v}%"></i></div>
+      <div class="gauge-reset">${reset}</div>`;
   }
 
   function sparkSVG(data) {
@@ -203,16 +211,21 @@
     document.body.dataset.theme = config.theme || 'black';
     $('btnDock').classList.toggle('on', config.snapEdges !== false);
     $('btnDock').title = config.snapEdges !== false ? 'Grudado na borda: clique para soltar' : 'Solto: clique para grudar na borda';
+    $('btnAutoHide').classList.toggle('on', !!config.autoHide);
+    $('btnAutoHide').classList.toggle('off', config.snapEdges === false);
+    $('btnAutoHide').title = config.snapEdges === false ? 'Ocultar automaticamente: só com a janela grudada na borda'
+      : config.autoHide ? 'Ocultar automaticamente (ligado)' : 'Ocultar automaticamente (desligado)';
     $('btnPin').classList.toggle('on', !!config.alwaysOnTop);
     $('btnPin').title = config.alwaysOnTop ? 'Sempre visível (ligado)' : 'Sempre visível (desligado)';
     $('defaultAuto').checked = !!config.autoApprove;
 
     renderGauge($('g5h'), limits.fiveHour, 'Sessão 5h', false);
     renderGauge($('g7d'), limits.sevenDay, 'Semana', true);
-    const src = limits.source === 'statusline' ? 'statusline' : limits.source === 'api' ? 'API de uso' : limits.source === 'estimate' ? 'estimado pelos tokens' : 'sem fonte';
-    const srcTxt = limits.source === 'estimate' ? `≈ ${src} desde a leitura de ${ago(limits.updated).replace(' atrás', '')} atrás`
-      : limits.updated ? `fonte: ${src} · ${ago(limits.updated)}` : '';
-    const errTxt = limits.error ? `<span style="color:var(--warn)">${esc(limits.error)}</span>` : '';
+    // sem aviso de pausa da API: o valor segue estimado pelos tokens (≈) até a próxima leitura
+    const src = limits.source === 'statusline' ? 'statusline' : limits.source === 'api' ? 'API de uso' : limits.source === 'estimate' ? '≈ estimado pelos tokens' : 'sem fonte';
+    const srcTxt = limits.updated ? `${limits.source === 'estimate' ? src : `fonte: ${src}`} · ${ago(limits.updated)}` : '';
+    const realErr = limits.error && !/429|pausa/i.test(limits.error) && limits.source !== 'estimate';
+    const errTxt = realErr ? `<span style="color:var(--warn)">${esc(limits.error)}</span>` : '';
     $('source').innerHTML = `<span>${[srcTxt && esc(srcTxt), errTxt].filter(Boolean).join('<br>')}</span><a id="refresh">atualizar</a>`;
 
     $('sessCount').textContent = sessions.length;
@@ -235,14 +248,23 @@
       const top = $('panel').getBoundingClientRect().top;
       const cards = [...document.querySelectorAll('#sessions .card, #sessions .empty')];
       const tallest = Math.max(0, ...cards.map((c) => c.scrollHeight + 2));
-      // gauges do tamanho dos cards: a coluna da esquerda não passa da altura do card mais alto
-      const g = clamp(Math.round(tallest - 64), 52, 118);
-      document.body.style.setProperty('--gmax', `${g}px`);
-      document.body.style.setProperty('--gcol', `${Math.max(200, 2 * g + 44)}px`);
       const right = $('sessions').getBoundingClientRect().top - top + tallest + 14;
       const leftEl = $('hint').textContent ? $('hint') : $('source');
       const left = leftEl.getBoundingClientRect().bottom - top + 10;
-      api.setTopHeight?.(Math.ceil(Math.max(left, right)));
+      // largura: até o fim do último card (com a rolagem, se houver)
+      const pl = $('panel').getBoundingClientRect().left;
+      const box = $('sessions');
+      const last = box.lastElementChild;
+      const w = last ? last.getBoundingClientRect().right + box.scrollLeft - pl + 10 : 0;
+      api.setTopHeight?.({ h: Math.ceil(Math.max(left, right)), w: Math.ceil(w) });
+    });
+    if (config.side !== 'top' && !config.collapsed) requestAnimationFrame(() => {
+      const top = $('panel').getBoundingClientRect().top;
+      const box = $('sessions');
+      const last = box.lastElementChild;
+      const end = last ? last.getBoundingClientRect().bottom + box.scrollTop : box.getBoundingClientRect().top;
+      const hint = $('hint').textContent ? $('hint').getBoundingClientRect().height : 0;
+      api.setSideHeight?.(Math.ceil(end - top + 10 + hint));
     });
     if (config.collapsed) requestAnimationFrame(() => {
       const r = $('panel').getBoundingClientRect();
@@ -380,6 +402,12 @@
       const { cmd: command, sid, ep } = cmd.dataset;
       runCommand(sid, command, ep);
     }
+    // clique no card (fora de botões e chaves): abre a sessão no VS Code
+    const card = e.target.closest('.card');
+    if (card && !e.target.closest('button, input, label, a, .info, [data-cmd], [data-close], [data-answer]')) {
+      const s = state.sessions.find((x) => x.id === card.dataset.id);
+      if (s) api.focusSession?.(s.id, s.entrypoint).then((r) => { if (r && !r.ok) toast(r.msg || 'Só sessões do VS Code abrem pelo card'); });
+    }
     const c = e.target.closest('[data-close]');
     if (c) {
       c.closest('.card')?.remove(); // some na hora; o próximo estado já vem sem ela
@@ -423,6 +451,7 @@
   }, true);
   api.onPrefs?.((p) => { if (state) { state.config = { ...state.config, ...p }; render(); } });
   $('btnDock').addEventListener('click', () => api.setPref({ snapEdges: state.config.snapEdges === false }));
+  $('btnAutoHide').addEventListener('click', () => { if (state.config.snapEdges !== false) api.setPref({ autoHide: !state.config.autoHide }); });
 
   // Tooltip do "?": versão, modelo, esforço…
   document.addEventListener('mouseover', (e) => {

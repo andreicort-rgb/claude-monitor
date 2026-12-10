@@ -9,6 +9,10 @@
     ['midnight', 'Meia-noite', '#0f1628', '#5b9cf0'], ['amethyst', 'Ametista', '#1b1229', '#a78bfa'],
     ['forest', 'Floresta', '#0f1d17', '#4cc38a'], ['wine', 'Vinho', '#241016', '#e0607e'],
     ['ocean', 'Oceano', '#0b1e25', '#2ec4c4'], ['light', 'Claro', '#f4f3ef', '#c45a38'],
+    ['coffee', 'Café', '#21180f', '#c8956b'], ['amber', 'Âmbar', '#1f1808', '#f5b83d'],
+    ['rose', 'Rosa', '#24111c', '#f472b6'], ['indigo', 'Índigo', '#13132e', '#818cf8'],
+    ['sky', 'Céu', '#0e1b29', '#38bdf8'], ['rust', 'Ferrugem', '#23110a', '#ea6a35'],
+    ['neon', 'Neon', '#0b0818', '#e040fb'], ['sand', 'Areia', '#efe6d4', '#b0702a'],
   ];
 
   const SECTIONS = [
@@ -148,14 +152,15 @@
       checking: 'Procurando…',
       none: 'Você está na versão mais nova.',
       downloading: `Baixando a versão ${u.version || ''}… ${u.percent || 0}%`,
-      ready: `Versão ${u.version} pronta para instalar.`,
+      ready: `Versão ${u.version} pronta${data.cfg.autoUpdate ? ': instala sozinha quando o painel não estiver em uso' : ' para instalar'}.`,
       error: `Não deu para procurar: ${u.error || ''}`,
     }[u.status] || '';
     const btn = u.status === 'ready'
       ? '<button class="btn" data-act="update-install">Atualizar e reiniciar</button>'
       : u.status === 'dev' ? '' : `<button class="btn" data-act="update-check" ${u.status === 'checking' || u.status === 'downloading' ? 'disabled' : ''}>Procurar atualizações</button>`;
     return `<section class="sec"><h2>Atualizações</h2><div class="box">
-      <div class="row"><div class="lbl"><b>Versão ${esc(data.version || '')}</b><small>${esc(txt)} As versões novas vêm das releases do GitHub e baixam sozinhas.</small></div>${btn}</div>
+      <div class="row"><div class="lbl"><b>Atualizar sozinho</b><small>Versão nova no GitHub é baixada e instalada automaticamente, num momento em que você não está mexendo no painel.</small></div><label class="switch"><input type="checkbox" data-k="autoUpdate" ${data.cfg.autoUpdate !== false ? 'checked' : ''}><i></i></label></div>
+      <div class="row"><div class="lbl"><b>Versão ${esc(data.version || '')}</b><small>${esc(txt)} As versões novas vêm das releases do GitHub (procura a cada hora).</small></div>${btn}</div>
     </div></section>`;
   }
 
@@ -227,7 +232,7 @@
       alwaysOnTop: true, side: 'right', collapsed: false, autoHide: false, snapEdges: true,
       autoApprove: true, autoContinue: false, autoContinueDelaySec: 60, contextWindow: 400000, activeWindowMin: 240,
       questionsInMonitor: true, permissionsInMonitor: true, questionTimeoutSec: 600, permissionTimeoutSec: 300,
-      usageApi: true, usageApiIntervalSec: 60, soundOnDone: 'chime', soundVolume: 60,
+      usageApi: true, usageApiIntervalSec: 60, autoUpdate: true, soundOnDone: 'chime', soundVolume: 60,
       alerts: { notify: true, limitWarnPct: 80, contextWarnPct: 60, contextCritPct: 80, burnTokensPerMin: 60000 },
       autoApproveExclude: ['rm\\s+-[a-z]*r[a-z]*f', 'git\\s+push\\b[^"]*(--force|-f\\b)', 'RDB\\d'],
     };

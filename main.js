@@ -32,7 +32,9 @@ app.on('second-instance', () => showWindow());
 let miniHeight = 300;
 let miniWidthTop = 260;   // posição Topo: o mini é uma faixa horizontal
 let miniHeightTop = 72;
-let topHeight = 0;        // altura do conteúdo do painel na posição Topo, medida pela interface
+let sideHeight = 0;       // altura do conteúdo do painel lateral (até o último card)
+let topHeight = 0;
+let topWidth = 0;        // altura do conteúdo do painel na posição Topo, medida pela interface
 
 // Auto-ocultar: a janela descansa no modo mini e "espia" (abre o painel) com o mouse em cima.
 // Só vale grudado nas bordas.
@@ -66,9 +68,12 @@ function fullSize(wa) {
   if (isTop()) {
     const n = Math.max(1, lastState?.sessions?.length || 1);
     const h = topHeight ? Math.min(Math.max(topHeight, 140), Math.round(wa.height * 0.7)) : Math.min(Math.round(wa.height * 0.5), 390);
-    return { width: Math.min(wa.width - 40, TOP_SIDE + 22 + n * (TOP_CARD + 8)), height: h };
+    // largura medida pela interface (fim do último card); antes da medida, uma estimativa
+    const w = topWidth || TOP_SIDE + 22 + n * (TOP_CARD + 8);
+    return { width: Math.min(wa.width - 40, Math.max(w, 360)), height: h };
   }
-  return { width: WIDTH, height: cfg.snapEdges ? wa.height : Math.round(wa.height * FREE_HEIGHT) };
+  const max = cfg.snapEdges ? wa.height : Math.round(wa.height * 0.92);
+  return { width: WIDTH, height: sideHeight ? Math.min(Math.max(sideHeight, 200), max) : (cfg.snapEdges ? wa.height : Math.round(wa.height * FREE_HEIGHT)) };
 }
 
 // mini grudado: na lateral, centralizado na vertical; no topo, centralizado na horizontal
@@ -390,6 +395,26 @@ function makeTrayIcon() {
   return nativeImage.createFromBuffer(makePng(32), { scaleFactor: 2 });
 }
 
+// Atualização automática: espera um momento em que o painel não está em uso
+// (sem pergunta pendente, sem o mouse em cima, sem arrastar) e reinicia já atualizado.
+let autoInstallTimer = null;
+function scheduleAutoInstall() {
+  if (autoInstallTimer) return;
+  autoInstallTimer = setInterval(() => {
+    if (!cfg.autoUpdate || U.state().status !== 'ready') { clearInterval(autoInstallTimer); autoInstallTimer = null; return; }
+    if (drag || animTimer || (lastState?.pending?.length || 0) > 0) return;
+    if (win && !win.isDestroyed() && win.isVisible()) {
+      const p = screen.getCursorScreenPoint();
+      const b = win.getBounds();
+      if (p.x >= b.x - 20 && p.x < b.x + b.width + 20 && p.y >= b.y - 20 && p.y < b.y + b.height + 20) return;
+    }
+    if (settingsWin && !settingsWin.isDestroyed() && settingsWin.isFocused()) return;
+    clearInterval(autoInstallTimer); autoInstallTimer = null;
+    notify(`update-auto-${U.state().version}`, 'Claude Monitor atualizando', `Instalando a versão ${U.state().version}; o monitor volta sozinho em instantes.`, 0);
+    setTimeout(() => U.install(), 1500);
+  }, 20000);
+}
+
 function updateMenuItem() {
   const u = U.state();
   if (u.status === 'ready') return { label: `Atualizar para ${u.version} e reiniciar`, click: () => U.install() };
@@ -578,10 +603,10 @@ async function tick() {
 ipcMain.handle('get-state', () => lastState);
 
 // ---------- configurações ----------
-const THEMES = ['black', 'graphite', 'midnight', 'amethyst', 'forest', 'wine', 'ocean', 'light'];
+const THEMES = ['black', 'graphite', 'midnight', 'amethyst', 'forest', 'wine', 'ocean', 'light', 'coffee', 'amber', 'rose', 'indigo', 'sky', 'rust', 'neon', 'sand'];
 const CARD_KEYS = ['activity', 'context', 'stats', 'spark', 'buttons', 'footer'];
 const WINDOW_KEYS = ['alwaysOnTop', 'side', 'collapsed', 'autoHide', 'snapEdges', 'displayId', 'theme'];
-const BOOL_KEYS = ['alwaysOnTop', 'collapsed', 'autoHide', 'snapEdges', 'autoApprove', 'autoContinue', 'usageApi', 'questionsInMonitor', 'permissionsInMonitor'];
+const BOOL_KEYS = ['autoUpdate', 'alwaysOnTop', 'collapsed', 'autoHide', 'snapEdges', 'autoApprove', 'autoContinue', 'usageApi', 'questionsInMonitor', 'permissionsInMonitor'];
 const NUM_KEYS = {
   soundVolume: [0, 100],
   autoContinueDelaySec: [0, 1800], usageApiIntervalSec: [30, 3600], activeWindowMin: [10, 1440],
@@ -608,7 +633,7 @@ ipcMain.handle('save-settings', (_e, patch = {}) => {
     for (const k of CARD_KEYS) if (k in patch.cards) c[k] = !!patch.cards[k];
     if (Object.keys(c).length) out.cards = c;
   }
-  if ('soundOnDone' in patch) out.soundOnDone = ['none', 'chime', 'drop', 'chord', 'pop', 'soft'].includes(patch.soundOnDone) ? patch.soundOnDone : 'none';
+  if ('soundOnDone' in patch) out.soundOnDone = ['none', 'chime', 'drop', 'chord', 'pop', 'soft', 'marimba', 'ping', 'harp', 'bowl', 'rise', 'bubble', 'digital'].includes(patch.soundOnDone) ? patch.soundOnDone : 'none';
   for (const [k, r] of Object.entries(NUM_KEYS)) if (k in patch) { const n = num(patch[k], r); if (n !== null) out[k] = n; }
   if ('contextWindow' in patch) { const n = Number(patch.contextWindow); if ([0, 200000, 400000, 1000000].includes(n)) out.contextWindow = n; }
   if (patch.alerts && typeof patch.alerts === 'object') {
@@ -634,6 +659,12 @@ ipcMain.handle('save-settings', (_e, patch = {}) => {
   return { ok: !Object.keys(errors).length, errors };
 });
 ipcMain.handle('open-settings', () => { openSettings(); return true; });
+ipcMain.handle('focus-session', async (_e, { sessionId, entrypoint }) => {
+  if (!/^[0-9a-f-]{36}$/i.test(String(sessionId))) return { ok: false };
+  if (!/vscode/i.test(entrypoint || '')) return { ok: false, msg: 'Essa sessão não é do VS Code: abra-a no próprio Claude' };
+  try { await shell.openExternal(`vscode://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}`); return { ok: true }; }
+  catch (e) { return { ok: false, msg: 'Não deu para abrir o VS Code' }; }
+});
 ipcMain.on('drag-start', (_e, p) => startDrag(p?.x || 0, p?.y || 0));
 ipcMain.on('drag-end', () => stopDrag());
 ipcMain.handle('update-check', () => { U.check(); return U.state(); });
@@ -644,6 +675,7 @@ ipcMain.handle('open-data-dir', () => { shell.openPath(S.STATE_DIR); return true
 ipcMain.handle('set-pref', (_e, patch) => {
   const allowed = {};
   for (const k of ['alwaysOnTop', 'side', 'collapsed', 'autoHide', 'snapEdges']) if (k in patch) allowed[k] = patch[k];
+  if ('autoHide' in allowed) allowed.autoHide = !!allowed.autoHide;
   if ('snapEdges' in allowed) allowed.snapEdges = !!allowed.snapEdges;
   setPref(allowed);
   return true;
@@ -782,12 +814,21 @@ ipcMain.handle('release', (_e, { id }) => { C.cancelPending(id); setTimeout(tick
 ipcMain.handle('refresh-usage', async () => { await C.refreshUsageApi(S.loadConfig(), true); await tick(); return true; });
 ipcMain.handle('open-path', (_e, p) => { if (p && fs.existsSync(p)) shell.openPath(p); return true; });
 ipcMain.handle('hide', () => { win.hide(); return true; });
-ipcMain.handle('top-height', (_e, h) => {
+ipcMain.handle('side-height', (_e, h) => {
   h = Math.round(Number(h) || 0);
-  if (h > 0 && Math.abs(h - topHeight) > 2) {
-    topHeight = h;
-    if (isTop() && !effCollapsed() && win && !animTimer) placeWindow(bounds());
+  if (h > 0 && Math.abs(h - sideHeight) > 2) {
+    sideHeight = h;
+    if (!isTop() && !effCollapsed() && win && !animTimer && !drag) placeWindow(bounds());
   }
+  return true;
+});
+ipcMain.handle('top-height', (_e, sz) => {
+  const h = Math.round(Number(sz?.h ?? sz) || 0);
+  const w = Math.round(Number(sz?.w) || 0);
+  let changed = false;
+  if (h > 0 && Math.abs(h - topHeight) > 2) { topHeight = h; changed = true; }
+  if (w > 0 && Math.abs(w - topWidth) > 2) { topWidth = w; changed = true; }
+  if (changed && isTop() && !effCollapsed() && win && !animTimer && !drag) placeWindow(bounds());
   return true;
 });
 ipcMain.handle('mini-height', (_e, sz) => {
@@ -819,7 +860,8 @@ app.whenReady().then(() => {
     if (tray) tray.setContextMenu(buildTrayMenu());
     notifySettings();
     if (st.status === 'ready') {
-      notify(`update-${st.version}`, `Claude Monitor ${st.version} pronto`, 'Clique em "Atualizar" no painel para reiniciar já na versão nova.', 0);
+      if (cfg.autoUpdate) scheduleAutoInstall();
+      else notify(`update-${st.version}`, `Claude Monitor ${st.version} pronto`, 'Clique em "Atualizar" no painel para reiniciar já na versão nova.', 0);
     }
     scheduleTick(0);
   });
