@@ -854,7 +854,14 @@ app.whenReady().then(() => {
   tray = new Tray(makeTrayIcon());
   tray.setToolTip('Claude Monitor');
   tray.setContextMenu(buildTrayMenu());
-  tray.on('click', () => (win.isVisible() ? win.hide() : showWindow()));
+  // Clique na bandeja: oculto → abre o monitor pequeno na lateral; pequeno → expande; expandido → oculta.
+  tray.on('click', () => {
+    if (!win.isVisible()) {
+      if (!effCollapsed()) setPref({ collapsed: true });
+      showWindow();
+    } else if (effCollapsed()) setPref({ collapsed: false });
+    else win.hide();
+  });
   screen.on('display-metrics-changed', applyWindowPrefs);
   screen.on('display-removed', applyWindowPrefs);
   screen.on('display-added', () => { if (tray) tray.setContextMenu(buildTrayMenu()); });
