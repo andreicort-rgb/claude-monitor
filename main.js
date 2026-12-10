@@ -166,7 +166,13 @@ function fullBounds() {
     const wa = disp().workArea;
     const { width, height } = fullSize(wa);
     if (isTop()) return clampTo(wa, { x: wa.x + along() * wa.width - width / 2, y: hY(wa, height), width, height });
-    return { x: cfg.side === 'left' ? wa.x : wa.x + wa.width - width, y: wa.y, width, height };
+    // aberto pelo mouse: o painel cobre a tira/mini (senão o mouse ficava fora e ele fechava e reabria)
+    let y = wa.y;
+    if (autoHideOn()) {
+      const m = snappedMini();
+      if (m.y + m.height > y + height) y = m.y + m.height - height;
+    }
+    return clampTo(wa, { x: cfg.side === 'left' ? wa.x : wa.x + wa.width - width, y, width, height });
   }
   if (!cfg.pos) {
     // abre a partir do mini, para o lado de dentro da tela
@@ -190,19 +196,6 @@ function placeWindow(b) {
 }
 
 let animTimer = null;
-function animateTo(target, ms, done) {
-  clearInterval(animTimer);
-  const from = win.getBounds();
-  const t0 = Date.now();
-  animTimer = setInterval(() => {
-    if (!win || win.isDestroyed()) { clearInterval(animTimer); animTimer = null; return; }
-    const k = Math.min(1, (Date.now() - t0) / ms);
-    const e = 1 - Math.pow(1 - k, 3);
-    const lerp = (a, b) => Math.round(a + (b - a) * e);
-    placeWindow({ x: lerp(from.x, target.x), y: lerp(from.y, target.y), width: lerp(from.width, target.width), height: lerp(from.height, target.height) });
-    if (k >= 1) { clearInterval(animTimer); animTimer = null; done?.(); }
-  }, 10);
-}
 
 function sendPrefs() {
   win.webContents.send('prefs', {
@@ -223,23 +216,51 @@ function applyWindowPrefs() {
   setupAutoHide();
 }
 
-// Painel grudado desliza para fora da borda (lateral ou topo)
-function offEdge(b) {
-  const ms = miniSize(disp().workArea);
-  if (isTop()) { const d = b.height - ms.height; return { ...b, y: isBottom() ? b.y + d : b.y - d }; }
-  const d = b.width - ms.width;
-  return { ...b, x: cfg.side === 'left' ? b.x - d : b.x + d };
+// O deslize é feito pela interface (CSS transform, no ritmo da tela): mover a janela por timer
+// no processo principal dava poucos quadros e irregulares (stutter). A janela vai direto para
+// o lugar final com o conteúdo fora da vista, e o conteúdo desliza para dentro (ou para fora).
+let sliding = false;
+let peekGen = 0;
+let slideSeq = 0;
+let slideWait = null;
+function slideStep(phase) {
+  if (slideWait) slideWait.done();
+  const seq = ++slideSeq;
+  return new Promise((resolve) => {
+    const t = setTimeout(() => done(), 700); // interface não respondeu: segue assim mesmo
+    function done() { clearTimeout(t); if (slideWait?.seq === seq) slideWait = null; resolve(); }
+    slideWait = { seq, done };
+    if (!win || win.isDestroyed()) return done();
+    win.webContents.send('slide', { seq, phase, dir: cfg.side || 'right' });
+  });
 }
-function peek(open) {
+ipcMain.on('slide-ack', (_e, seq) => { if (slideWait && slideWait.seq === seq) slideWait.done(); });
+
+async function peek(open) {
   if (!win || peeking === open) return;
   peeking = open;
-  if (open) {
-    const target = fullBounds();
-    sendPrefs();
-    placeWindow(offEdge(target));
-    animateTo(target, 110);
-  } else {
-    animateTo(offEdge(fullBounds()), 90, () => { if (!peeking) { placeWindow(miniBounds()); sendPrefs(); } });
+  const gen = ++peekGen;
+  clearInterval(animTimer); animTimer = null;
+  sliding = true;
+  try {
+    if (open) {
+      // aberto pelo mouse fica na frente mesmo sem "sempre visível" (volta ao esconder)
+      if (!cfg.alwaysOnTop) { win.setAlwaysOnTop(true, 'floating'); win.moveTop(); }
+      sendPrefs();                 // painel completo, ainda fora da vista
+      await slideStep('prep');
+      if (gen !== peekGen) return;
+      placeWindow(fullBounds());
+      await slideStep('in');
+    } else {
+      await slideStep('out');
+      if (gen !== peekGen) return;
+      placeWindow(miniBounds());
+      if (!cfg.alwaysOnTop && !(lastState?.pending?.length)) win.setAlwaysOnTop(false);
+      sendPrefs();
+      await slideStep('reset');
+    }
+  } finally {
+    if (gen === peekGen) sliding = false;
   }
 }
 
@@ -303,12 +324,14 @@ function setupAutoHide() {
   clearInterval(hoverTimer); hoverTimer = null;
   if (!autoHideOn()) { peeking = false; return; }
   hoverTimer = setInterval(() => {
-    if (!win || win.isDestroyed() || !win.isVisible() || animTimer || drag) return;
+    if (!win || win.isDestroyed() || !win.isVisible() || animTimer || sliding || drag) return;
     const p = screen.getCursorScreenPoint();
     const b = win.getBounds();
     // aberto, tolera uns pixels fora da borda (barra de rolagem fica bem no limite)
     const m = peeking ? 18 : 0;
-    let inside = p.x >= b.x - m && p.x < b.x + b.width + m && p.y >= b.y - m && p.y < b.y + b.height + m;
+    const within = (r, k) => p.x >= r.x - k && p.x < r.x + r.width + k && p.y >= r.y - k && p.y < r.y + r.height + k;
+    // aberto: a área da tira/mini também conta como dentro
+    let inside = within(b, m) || (peeking && within(snappedMini(), 4));
     // tira na borda: vale também o espaço entre ela e a borda da tela (ex.: barra de tarefas embaixo)
     if (!peeking && edgeOn() && !inside) {
       const sb = disp().bounds;
@@ -345,6 +368,9 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       autoplayPolicy: 'no-user-gesture-required',
+      // recolhido (tira fina, coberta por outras janelas) o Chromium pausaria os quadros
+      // e o deslize de abrir começaria travado
+      backgroundThrottling: false,
     },
   });
   win.setAlwaysOnTop(!!cfg.alwaysOnTop, 'floating');
@@ -354,7 +380,7 @@ function createWindow() {
   win.on('blur', () => { lastBlur = Date.now(); });
   // Solto: guarda onde o usuário largou (mini e painel têm posições próprias)
   win.on('moved', () => {
-    if (cfg.snapEdges || Date.now() < ownMoveUntil || animTimer) return;
+    if (cfg.snapEdges || Date.now() < ownMoveUntil || animTimer || sliding) return;
     const b = win.getBounds();
     if (effCollapsed()) cfg = S.saveConfig({ miniPos: { x: b.x, y: b.y } });
     else if (!cfg.autoHide) cfg = S.saveConfig({ pos: { x: b.x, y: b.y } });
@@ -526,7 +552,7 @@ function scheduleAutoInstall() {
   if (autoInstallTimer) return;
   autoInstallTimer = setInterval(() => {
     if (!cfg.autoUpdate || U.state().status !== 'ready') { clearInterval(autoInstallTimer); autoInstallTimer = null; return; }
-    if (drag || animTimer || (lastState?.pending?.length || 0) > 0) return;
+    if (drag || animTimer || sliding || (lastState?.pending?.length || 0) > 0) return;
     if (win && !win.isDestroyed() && win.isVisible()) {
       const p = screen.getCursorScreenPoint();
       const b = win.getBounds();
@@ -648,7 +674,7 @@ function checkAlerts(state) {
     notify(`pend-${p.id}`, p.kind === 'question' ? 'Claude tem uma pergunta' : 'Claude pede aprovação',
       `${s?.title || 'Sessão'}: ${p.kind === 'question' ? p.questions?.[0]?.question || '' : p.summary || p.tool_name}`, 0);
   }
-  if (!state.pending.length && !cfg.alwaysOnTop && win?.isAlwaysOnTop()) { win.setAlwaysOnTop(false); win.flashFrame(false); }
+  if (!state.pending.length && !cfg.alwaysOnTop && !(autoHideOn() && peeking) && win?.isAlwaysOnTop()) { win.setAlwaysOnTop(false); win.flashFrame(false); }
 }
 
 // Atualização por evento: hooks (pasta de estado) e transcripts (.jsonl) avisam na hora;
@@ -720,7 +746,7 @@ async function tick() {
     if (win && !win.isDestroyed()) win.webContents.send('state', state);
     checkAutoContinue(state);
     checkDoneSound(state);
-    if (isTop() && win && !win.isDestroyed() && !effCollapsed() && !animTimer) {
+    if (isTop() && win && !win.isDestroyed() && !effCollapsed() && !animTimer && !sliding) {
       const b = bounds();
       const cur = win.getBounds();
       if (b.width !== cur.width || b.x !== cur.x || b.height !== cur.height) placeWindow(b);
@@ -1017,7 +1043,7 @@ ipcMain.handle('side-height', (_e, h) => {
   h = Math.round(Number(h) || 0);
   if (h > 0 && Math.abs(h - sideHeight) > 2) {
     sideHeight = h;
-    if (!isTop() && !effCollapsed() && win && !animTimer && !drag) placeWindow(bounds());
+    if (!isTop() && !effCollapsed() && win && !animTimer && !sliding && !drag) placeWindow(bounds());
   }
   return true;
 });
@@ -1027,7 +1053,7 @@ ipcMain.handle('top-height', (_e, sz) => {
   let changed = false;
   if (h > 0 && Math.abs(h - topHeight) > 2) { topHeight = h; changed = true; }
   if (w > 0 && Math.abs(w - topWidth) > 2) { topWidth = w; changed = true; }
-  if (changed && isTop() && !effCollapsed() && win && !animTimer && !drag) placeWindow(bounds());
+  if (changed && isTop() && !effCollapsed() && win && !animTimer && !sliding && !drag) placeWindow(bounds());
   return true;
 });
 ipcMain.handle('mini-height', (_e, sz) => {
@@ -1038,7 +1064,7 @@ ipcMain.handle('mini-height', (_e, sz) => {
     if (w > 0 && Math.abs(w - miniWidthTop) > 1) { miniWidthTop = w; changed = true; }
     if (h > 0 && Math.abs(h - miniHeightTop) > 1) { miniHeightTop = h; changed = true; }
   } else if (h > 0 && Math.abs(h - miniHeight) > 1) { miniHeight = h; changed = true; }
-  if (changed && effCollapsed() && win && !animTimer) placeWindow(bounds());
+  if (changed && effCollapsed() && win && !animTimer && !sliding) placeWindow(bounds());
   return true;
 });
 

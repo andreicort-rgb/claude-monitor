@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('monitor', {
   onTheme: (cb) => ipcRenderer.on('theme', (_e, t) => cb(t)),
   dragStart: (x, y) => ipcRenderer.send('drag-start', { x, y }),
   dragEnd: () => ipcRenderer.send('drag-end'),
+  onSlide: (cb) => ipcRenderer.on('slide', (_e, m) => cb(m)),
+  slideAck: (seq) => ipcRenderer.send('slide-ack', seq),
   pointerHeld: (on) => ipcRenderer.send('pointer-held', !!on),
   dismissSession: (sessionId) => ipcRenderer.invoke('dismiss-session', sessionId),
   sessionCommand: (sessionId, command, entrypoint) => ipcRenderer.invoke('session-command', { sessionId, command, entrypoint }),

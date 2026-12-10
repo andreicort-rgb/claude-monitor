@@ -455,6 +455,46 @@
   // direita -> esquerda -> topo -> inferior -> direita
   $('btnSide').addEventListener('click', () => api.setPref({ side: { right: 'left', left: 'top', top: 'bottom', bottom: 'right' }[state.config.side] || 'right' }));
   api.onPlaySound?.((p) => window.playMonitorSound?.(p.name, p.volume));
+
+  function whenSmooth(cb, maxMs = 220) {
+    const t0 = performance.now();
+    let last = t0, ok = 0;
+    requestAnimationFrame(function step(t) {
+      ok = t - last < 24 ? ok + 1 : 0;
+      last = t;
+      if (ok >= 2 || t - t0 > maxMs) cb(); else requestAnimationFrame(step);
+    });
+  }
+  // Abrir/esconder com o mouse: o conteúdo desliza pela borda (CSS, no ritmo da tela)
+  api.onSlide?.(({ seq, phase, dir }) => {
+    const b = document.body;
+    const panel = $('panel');
+    b.dataset.slideDir = dir;
+    let acked = false;
+    const ack = () => {
+      if (acked) return;
+      acked = true;
+      if (phase === 'in' || phase === 'out') { slidingNow = false; if (renderLater && !pointerDown) { renderLater = false; setTimeout(render, 0); } }
+      api.slideAck(seq);
+    };
+    if (phase === 'in' || phase === 'out') slidingNow = true;
+    if (phase === 'prep' || phase === 'reset') {
+      b.classList.remove('slide-anim');
+      b.classList.toggle('slid', phase === 'prep');
+      requestAnimationFrame(() => requestAnimationFrame(ack)); // já pintado assim
+      setTimeout(ack, 60); // reserva, se os quadros estiverem parados
+      return;
+    }
+    const onEnd = (e) => { if (e.target === panel && e.propertyName === 'transform') { panel.removeEventListener('transitionend', onEnd); ack(); } };
+    panel.addEventListener('transitionend', onEnd);
+    setTimeout(() => { panel.removeEventListener('transitionend', onEnd); ack(); }, phase === 'in' ? 560 : 480);
+    // começa só com os quadros em ritmo normal: logo depois de redimensionar a janela
+    // a interface refaz o layout e o primeiro quadro demora (o deslize pularia um pedaço)
+    whenSmooth(() => {
+      b.classList.add('slide-anim');
+      requestAnimationFrame(() => b.classList.toggle('slid', phase === 'out'));
+    });
+  });
   $('btnCollapse').addEventListener('click', () => api.setPref({ collapsed: true }));
   $('btnExpand').addEventListener('click', () => api.setPref({ collapsed: false }));
   $('miniSessions').addEventListener('click', () => api.setPref({ collapsed: false }));
@@ -469,11 +509,12 @@
     state = s;
     if (sig === lastSig) return;
     lastSig = sig;
-    if (pointerDown) { renderLater = true; return; } // não troca o card no meio de um clique
+    if (pointerDown || slidingNow) { renderLater = true; return; } // não troca o card no meio de um clique nem do deslize
     render();
   });
   let pointerDown = false;
   let renderLater = false;
+  let slidingNow = false;
   document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
   document.addEventListener('pointerup', () => {
     pointerDown = false;
