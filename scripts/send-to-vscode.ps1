@@ -10,7 +10,7 @@ param(
   [Parameter(Mandatory = $true)][ValidateSet('/compact', '/clear', 'continue')][string]$Command,
   [string]$TextB64 = '',
   [int]$SettleMs = 900,
-  [ValidateSet('Code', 'VSCodium')][string]$Process = 'Code',   # processo da janela (VS Code ou VSCodium)
+  [ValidateSet('Code', 'VSCodium', 'Code - Insiders')][string]$Process = 'Code',   # processo da janela (VS Code ou VSCodium)
   [switch]$DryRun   # só informa a janela da frente, sem digitar
 )
 

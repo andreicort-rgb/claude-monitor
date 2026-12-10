@@ -15,11 +15,60 @@ const HOOKS_DIR = app.isPackaged
   : path.join(__dirname, 'hooks');
 
 // Apps onde a sessão abre pelo link da extensão: esquema do link e nome do processo da janela
-const SCHEMES = { vscode: { label: 'VS Code', proc: 'Code' }, vscodium: { label: 'VSCodium', proc: 'VSCodium' } };
+const SCHEMES = {
+  vscode: { label: 'VS Code', proc: 'Code' },
+  vscodium: { label: 'VSCodium', proc: 'VSCodium' },
+  'vscode-insiders': { label: 'VS Code Insiders', proc: 'Code - Insiders' },
+};
+const SCHEME_BY_EXE = { 'code.exe': 'vscode', 'vscodium.exe': 'vscodium', 'code - insiders.exe': 'vscode-insiders' };
+
+// Editor de cada sessão: sobe pelos processos a partir do Claude (pid gravado pelo hook)
+// até achar o Code.exe ou o VSCodium.exe. Vale mais que o editor da conta, que fica de reserva.
+const appByPid = new Map(); // pid -> esquema detectado ('' = não achou)
+let detectRun = null;
+function detectApps(pids) {
+  const todo = [...new Set(pids.map(Number).filter((p) => Number.isInteger(p) && p > 0 && !appByPid.has(p)))];
+  if (!todo.length) return detectRun || Promise.resolve(false);
+  if (detectRun) return detectRun.then(() => detectApps(pids));
+  const names = Object.keys(SCHEME_BY_EXE).map((n) => `'${n}'`).join(',');
+  const ps = `$by=@{}; foreach($p in Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name){$by[[int]$p.ProcessId]=$p};`
+    + ` $names=@(${names}); foreach($id in @(${todo.join(',')})){ $cur=$by[$id]; $hit='';`
+    + ` for($i=0; $i -lt 8 -and $cur; $i++){ if($names -contains $cur.Name.ToLower()){ $hit=$cur.Name.ToLower(); break }; if($cur.ParentProcessId -eq $cur.ProcessId){break}; $cur=$by[[int]$cur.ParentProcessId] };`
+    + ` Write-Output "$id=$hit" }`;
+  detectRun = new Promise((resolve) => {
+    require('child_process').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, timeout: 20000 }, (err, out) => {
+      let changed = false;
+      if (!err) {
+        for (const line of String(out).split(/\r?\n/)) {
+          const m = line.match(/^(\d+)=(.*)$/);
+          if (!m) continue;
+          const sc = SCHEME_BY_EXE[m[2].trim()] || '';
+          appByPid.set(Number(m[1]), sc);
+          if (sc) changed = true;
+        }
+      }
+      detectRun = null;
+      resolve(changed);
+    });
+  });
+  return detectRun;
+}
+function applyDetected(state) {
+  for (const s of state.sessions) {
+    const sc = appByPid.get(Number(s.pid));
+    if (sc) { s.scheme = sc; s.appDetected = true; }
+    s.appLabel = SCHEMES[s.scheme]?.label || 'VS Code';
+  }
+  const unknown = state.sessions.filter((s) => s.pid && /vscode/i.test(s.entrypoint || '') && !appByPid.has(Number(s.pid))).map((s) => s.pid);
+  if (unknown.length) detectApps(unknown).then((changed) => { if (changed) scheduleTick(0); });
+}
 function accounts() { return S.accountList(cfg); }
 function accountById(id) { return accounts().find((a) => a.id === id) || accounts()[0]; }
-function sessionScheme(sessionId) {
-  const sc = lastState?.sessions?.find((x) => x.id === sessionId)?.scheme;
+async function sessionScheme(sessionId) {
+  const s = lastState?.sessions?.find((x) => x.id === sessionId);
+  // ainda não detectado (sessão acabou de aparecer): detecta agora
+  if (s?.pid && !appByPid.has(Number(s.pid))) await detectApps([s.pid]);
+  const sc = (s?.pid && appByPid.get(Number(s.pid))) || s?.scheme;
   return SCHEMES[sc] ? sc : 'vscode';
 }
 
@@ -666,6 +715,7 @@ async function tick() {
     state.config.collapsed = effCollapsed();
     state.config.edge = edgeOn();
     state.update = U.state();
+    applyDetected(state);
     lastState = state;
     if (win && !win.isDestroyed()) win.webContents.send('state', state);
     checkAutoContinue(state);
@@ -806,7 +856,7 @@ ipcMain.handle('open-settings', () => { openSettings(); return true; });
 ipcMain.handle('focus-session', async (_e, { sessionId, entrypoint }) => {
   if (!/^[0-9a-f-]{36}$/i.test(String(sessionId))) return { ok: false };
   if (!/vscode/i.test(entrypoint || '')) return { ok: false, msg: 'Essa sessão não é do VS Code: abra-a no próprio Claude' };
-  const sc = sessionScheme(sessionId);
+  const sc = await sessionScheme(sessionId);
   try { await shell.openExternal(`${sc}://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}`); return { ok: true }; }
   catch (e) { return { ok: false, msg: `Não deu para abrir o ${SCHEMES[sc].label}` }; }
 });
@@ -890,7 +940,7 @@ async function sendToSession(sessionId, command, entrypoint, topic = '', more = 
   const line = topic ? `${command} ${topic}` : command;
   const extra = { line, ...more };
   if (/vscode/i.test(entrypoint || '')) {
-    const sc = sessionScheme(sessionId);
+    const sc = await sessionScheme(sessionId);
     try {
       await shell.openExternal(`${sc}://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}`);
       const code = await typeInVsCode(command, topic, sc);

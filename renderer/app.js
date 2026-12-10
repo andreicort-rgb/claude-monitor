@@ -122,12 +122,13 @@
   // Botões /compact e /clear (no VS Code abrem a sessão com o comando digitado; nos outros, copiam)
   function cmdButtons(s) {
     const vs = /vscode/i.test(s.entrypoint || '');
-    const how = vs ? 'Foca a sessão no VS Code e envia o comando' : 'Copia o comando para colar na sessão';
+    const app = s.appLabel || 'VS Code';
+    const how = vs ? `Foca a sessão no ${app} e envia o comando` : 'Copia o comando para colar na sessão';
     const hot = (s.context?.pct || 0) >= 60 ? ' hot' : '';
     return `<div class="cmd-row">
       <button class="cmd${hot}" data-cmd="/compact" data-sid="${esc(s.id)}" data-ep="${esc(s.entrypoint || '')}" title="/compact: a IA lista os assuntos tratados desde o último /compact e todos vão na instrução do resumo. ${how}">⇣ /compact</button>
       <button class="cmd${hot}" data-cmd="/clear" data-sid="${esc(s.id)}" data-ep="${esc(s.entrypoint || '')}" title="/clear: começa do zero nesta sessão (o histórico some do contexto). ${how}">⟲ /clear</button>
-      <span class="cmd-where">${vs ? 'VS Code' : 'copiar'}</span>
+      <span class="cmd-where">${vs ? esc(app) : 'copiar'}</span>
     </div>`;
   }
 
@@ -159,7 +160,7 @@
       s.effort ? `<b>Esforço</b> ${esc(s.effort)}` : '',
       s.project ? `<b>Projeto</b> ${esc(s.project)}` : '',
       s.account ? `<b>Conta</b> ${esc(s.account)}` : '',
-      s.entrypoint ? `<b>Onde</b> ${esc(/vscode/i.test(s.entrypoint) ? (s.scheme === 'vscodium' ? 'VSCodium' : 'VS Code') : /desktop/i.test(s.entrypoint) ? 'app desktop' : s.entrypoint)}` : '',
+      s.entrypoint ? `<b>Onde</b> ${esc(/vscode/i.test(s.entrypoint) ? (s.appLabel || 'VS Code') : /desktop/i.test(s.entrypoint) ? 'app desktop' : s.entrypoint)}` : '',
       s.lastPrompt ? `<b>Último pedido</b> ${esc(String(s.lastPrompt).slice(0, 140))}` : '',
     ].filter(Boolean).join('\n');
     const flag = effortFlag(s);
@@ -402,6 +403,7 @@
   const busy = new Set();
   function runCommand(sid, command, ep) {
     if (busy.has(sid)) return;
+    const app = state?.sessions?.find((x) => x.id === sid)?.appLabel || 'VS Code';
     busy.add(sid);
     if (command === '/compact') toast('Identificando com IA os assuntos desta fase…', 60000);
     api.sessionCommand(sid, command, ep).then((r) => {
@@ -410,8 +412,8 @@
         ? `/compact com ${r.topics.length} assunto(s)${r.source === 'ia' ? '' : ' (pelos prompts; a IA não respondeu)'}: ${r.topics.join('; ')}`
         : command;
       if (!r?.ok) toast('Não deu para enviar o comando');
-      else if (r.mode === 'sent') toast(`${what}. Enviado na sessão do VS Code`, 7000);
-      else if (r.mode === 'fallback') toast(`O VS Code não veio para a frente. ${what}. Copiado: cole na sessão`, 8000);
+      else if (r.mode === 'sent') toast(`${what}. Enviado na sessão do ${app}`, 7000);
+      else if (r.mode === 'fallback') toast(`O ${app} não veio para a frente. ${what}. Copiado: cole na sessão`, 8000);
       else toast(`${what}. Copiado: cole na sessão e aperte Enter`, 8000);
     }, () => { busy.delete(sid); toast('Não deu para enviar o comando'); });
   }
