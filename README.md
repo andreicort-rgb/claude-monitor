@@ -21,6 +21,10 @@ Painel lateral discreto (Electron) para acompanhar o consumo do Claude Code.
 - **Grudar nas bordas** desligado: arraste o painel e o modo mini para onde quiser; cada um lembra a posição.
 - **Som** quando uma sessão termina de responder: Sino, Gota, Acorde, Pop ou Suave, com volume.
 - **Configurações** numa janela própria (engrenagem ou menu da bandeja); as mudanças valem na hora.
+- **Limites estimados** quando a API de uso pede pausa (429): parte da última leitura e soma os tokens gastos nos transcripts desde então (aparece com ≈).
+- **Arrastar**: grudado, o mini desliza pela borda e pode ir para outro monitor; solto, painel e mini vão para qualquer lugar. Botão de grudar/soltar ao lado da engrenagem.
+- **Temas**: Preto (padrão), Grafite, Meia-noite, Ametista, Floresta, Vinho, Oceano e Claro.
+- **Cards configuráveis**: escolha se mostra o "Agora", contexto, tokens, gráfico, botões e rodapé; versão, modelo e esforço ficam num "?" que abre ao passar o mouse.
 - **Atualização com 1 clique**: o app procura versões novas nas releases do GitHub, baixa sozinho e mostra "Atualizar" no painel.
 - Notificações do Windows para pedidos novos, contexto crítico, consumo alto e limite acima de 80%.
 - Selo ⚡ do effort HIGH/XHIGH no Opus com brilho lento e discreto.
