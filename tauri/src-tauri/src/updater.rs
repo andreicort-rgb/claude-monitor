@@ -87,7 +87,7 @@ pub fn install() {
                 "Wait-Process -Id {pid} -Timeout 30 -ErrorAction SilentlyContinue; \
                  $t = (Get-Date).AddSeconds(20); while ((Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -and (Get-CimInstance Win32_Process -Filter \"ProcessId=$($_.Id)\").CommandLine -match 'local.claude-monitor' }}) -and (Get-Date) -lt $t) {{ Start-Sleep -Milliseconds 300 }}; \
                  Start-Sleep -Seconds 1; \
-                 $p = Start-Process -FilePath '{file}' -ArgumentList '/UPDATE','/P','--updated' -PassThru -Wait; \
+                 $p = Start-Process -FilePath '{file}' -ArgumentList '/UPDATE','/P','--updated' -PassThru; $p.WaitForExit(); \
                  'instalador saiu com ' + $p.ExitCode",
                 pid = std::process::id(),
                 file = path.display().to_string().replace('\'', "''"));
