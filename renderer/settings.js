@@ -123,7 +123,7 @@
       return `<div class="themes">${THEMES.map(([id, name, c1, c2]) => `<button class="sw ${id === (v || 'black') ? 'sel' : ''}" data-theme-pick="${id}" title="${esc(name)}" style="--c1:${c1};--c2:${c2}"></button>`).join('')}</div>`;
     }
     if (it.type === 'display') {
-      const opts = (data.displays || []).map((d) => `<option value="${d.id}" ${d.id === v ? 'selected' : ''}>${esc(d.label)}</option>`).join('');
+      const opts = (data.displays || []).map((d) => `<option value="${esc(d.id)}" ${String(d.id) === String(v) ? 'selected' : ''}>${esc(d.label)}</option>`).join('');
       return `<select data-k="${it.k}">${opts}</select>`;
     }
     if (it.type === 'sound') {
@@ -246,7 +246,7 @@
     if (!k) return;
     if (e.target.type === 'checkbox') save(k, e.target.checked);
     else if (e.target.tagName === 'SELECT') {
-      save(k, k === 'contextWindow' || k === 'displayId' ? Number(e.target.value) : e.target.value);
+      save(k, k === 'contextWindow' || (k === 'displayId' && /^\d+$/.test(e.target.value)) ? Number(e.target.value) : e.target.value);
       if (k === 'soundOnDone') window.playMonitorSound?.(e.target.value, data.cfg.soundVolume);
     }
     else if (e.target.type === 'number') { e.target.blur(); save(k, Number(e.target.value)); }

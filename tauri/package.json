@@ -1,0 +1,13 @@
+{
+  "name": "claude-monitor-tauri",
+  "private": true,
+  "version": "3.0.0",
+  "description": "Claude Monitor em Tauri (Rust + a mesma interface)",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

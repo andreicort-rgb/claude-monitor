@@ -5,6 +5,10 @@ edition = "2021"
 description = "Hooks e statusline do Claude Monitor em Rust (sem depender do Node.js)"
 publish = false
 
+[lib]
+name = "monitor_core"
+path = "src/lib.rs"
+
 [[bin]]
 name = "claude-monitor-hook"
 path = "src/main.rs"
@@ -13,9 +17,13 @@ path = "src/main.rs"
 serde_json = { version = "1", features = ["preserve_order"] }
 fancy-regex = "0.14"   # mesma sintaxe dos regex do JS (inclui lookaround) para as regras de proteção
 sha1_smol = "1"
+serde = { version = "1", features = ["derive"] }
+indexmap = "2"       # mesma ordem de inserção do Map do JS (transcripts, mensagens, ferramentas abertas)
+ureq = { version = "2", default-features = false, features = ["native-tls"] }  # GET da API de uso (bloqueante; o app roda o collect() numa thread). TLS do Windows (schannel): o rustls/ring pede compilador C
+native-tls = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_Time"] }
 
 [profile.release]
 opt-level = "s"

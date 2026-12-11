@@ -124,3 +124,27 @@ O instalador não mexe nos hooks de outros apps. Se mais de um app segurar o `Pe
 ```powershell
 npm run uninstall-hooks
 ```
+
+## Versão 3 (Tauri, em migração)
+
+A pasta `tauri/` tem o monitor reescrito em Rust com [Tauri 2](https://tauri.app): a mesma interface (`renderer/`, que roda nos dois apps pela ponte `renderer/bridge.js`) com o "main" em Rust (`tauri/src-tauri/src`) e o núcleo compartilhado com os hooks (`native/`, biblioteca `monitor_core`: configuração, contas, coletor, transcripts, API de uso, hooks e statusline). O app Electron continua funcionando até a versão Tauri chegar ao mesmo nível.
+
+| | Electron (2.x) | Tauri (3.x) |
+|---|---|---|
+| Instalador | ~100 MB | ~5 MB (+ WebView2, já presente no Windows 10/11) |
+| Hooks | executável nativo desde a 2.4.0 | executável nativo |
+| Atualização | electron-updater (`latest.yml`) | tauri-plugin-updater (`latest.json`, assinado) |
+
+**Pré-requisitos para compilar:** Rust (`rustup`), Visual Studio Build Tools com C++ (MSVC) e Node.js só para o CLI do Tauri. A pasta `tauri/src-tauri` fixa a toolchain MSVC (`rust-toolchain.toml`).
+
+```powershell
+cd tauri; npm install; npx tauri dev
+```
+
+```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw "$HOME\.tauri\claude-monitor.key"; cd tauri; npx tauri build
+```
+
+O instalador sai em `tauri\src-tauri\target\release\bundle\nsis\`, com o `.sig` da atualização. A chave privada (`~/.tauri/claude-monitor.key`) fica fora do repositório: guarde um backup, porque sem ela os apps instalados não aceitam atualizações novas.
+
+**Saída da versão Electron:** a release 3.0.0 leva também um `latest.yml` apontando para o instalador do Tauri. O app Electron instalado baixa e roda esse instalador como uma atualização normal; o instalador fecha e remove o app Electron (sem tirar os hooks) e abre o monitor novo, que troca os hooks pelo executável nativo de todas as contas e registra a inicialização com o Windows.

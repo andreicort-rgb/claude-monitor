@@ -2,10 +2,7 @@
 //!   claude-monitor-hook            -> hook (todos os eventos do Claude Code)
 //!   claude-monitor-hook statusline -> statusline do terminal
 //! Lê o JSON do Claude Code na entrada padrão. Nunca derruba o Claude: erro = sai 0 sem saída.
-mod describe;
-mod hook;
-mod shared;
-mod statusline;
+use monitor_core::{hook, hooks_installer, shared, statusline};
 
 use std::io::Read;
 use std::sync::mpsc;
@@ -35,6 +32,11 @@ fn log_call(mode: &str, raw: &str) {
 
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_default();
+    // desinstalador do app: tira os hooks de todas as contas (não lê a entrada padrão)
+    if mode == "uninstall-hooks" {
+        for l in hooks_installer::uninstall_all() { println!("{l}"); }
+        std::process::exit(0);
+    }
     let raw = read_stdin();
     log_call(&mode, &raw);
     let r = std::panic::catch_unwind(|| {

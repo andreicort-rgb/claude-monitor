@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost">
   <title>Claude Monitor</title>
   <link rel="stylesheet" href="themes.css">
   <link rel="stylesheet" href="style.css">
@@ -80,6 +80,7 @@
   </div>
 
   <div id="tip" class="tip hidden"></div>
+  <script src="bridge.js"></script>
   <script src="sounds.js"></script>
   <script src="app.js"></script>
 </body>

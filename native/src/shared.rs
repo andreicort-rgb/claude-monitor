@@ -65,7 +65,7 @@ pub fn safe_id(s: &str) -> String {
 }
 
 /// Mescla como o deepMerge do JS: objetos por chave, o resto (inclusive listas) substitui.
-fn deep_merge(base: &mut Value, over: Value) {
+pub fn deep_merge(base: &mut Value, over: Value) {
     match (base, over) {
         (Value::Object(b), Value::Object(o)) => {
             for (k, v) in o {
@@ -79,11 +79,18 @@ fn deep_merge(base: &mut Value, over: Value) {
     }
 }
 
-/// Padrões de lib/shared.js que os hooks usam.
-fn defaults() -> Value {
+/// Configuração padrão (igual ao DEFAULT_CONFIG de lib/shared.js).
+pub fn defaults() -> Value {
     serde_json::json!({
         "autoApprove": true,
         "sessionAutoApprove": {},
+        "autoContinue": false,
+        "sessionAutoContinue": {},
+        "autoContinueDelaySec": 60,
+        "soundOnDone": "chime",
+        "autoUpdate": true,
+        "soundVolume": 60,
+        "dismissedSessions": {},
         "autoApproveExclude": [
             "rm\\s+-[a-z]*r[a-z]*f",
             "Remove-Item[^\"]*-Recurse",
@@ -97,7 +104,26 @@ fn defaults() -> Value {
         "questionsInMonitor": true,
         "permissionsInMonitor": true,
         "questionTimeoutSec": 600,
-        "permissionTimeoutSec": 300
+        "permissionTimeoutSec": 300,
+        "usageApi": true,
+        "usageApiIntervalSec": 60,
+        "mainAccount": { "name": "Principal", "scheme": "vscode" },
+        "accounts": [],
+        "alwaysOnTop": true,
+        "side": "right",
+        "collapsed": false,
+        "autoHide": false,
+        "miniStyle": "mini",
+        "snapEdges": true,
+        "pos": null,
+        "miniPos": null,
+        "displayId": null,
+        "edgeAlong": 0.5,
+        "theme": "black",
+        "cards": { "activity": true, "context": true, "stats": true, "spark": true, "buttons": true, "footer": true },
+        "activeWindowMin": 240,
+        "contextWindow": 400000,
+        "alerts": { "notify": true, "contextWarnPct": 60, "contextCritPct": 80, "burnTokensPerMin": 60000, "limitWarnPct": 80 }
     })
 }
 
@@ -107,6 +133,65 @@ pub fn load_config() -> Value {
         deep_merge(&mut c, v);
     }
     c
+}
+
+/// Grava só o que mudou (mescla com o arquivo) e devolve a configuração completa.
+pub fn save_config(patch: Value) -> Value {
+    ensure_dirs();
+    let file = state_dir().join("config.json");
+    let mut cur = match read_json(&file) { Some(v @ Value::Object(_)) => v, _ => Value::Object(Map::new()) };
+    deep_merge(&mut cur, patch);
+    write_json(&file, &cur);
+    let mut c = defaults();
+    deep_merge(&mut c, cur);
+    c
+}
+
+pub fn home_dir() -> PathBuf { home() }
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Account {
+    pub id: String,
+    pub key: String,
+    pub main: bool,
+    pub name: String,
+    pub dir: PathBuf,
+    pub scheme: String,
+    /// pasta projects/ normalizada, com "/" no fim (para casar caminhos de transcript)
+    pub prefix: String,
+}
+
+/// Principal + extras, sem repetir pasta (igual a accountList do JS).
+pub fn account_list(cfg: &Value) -> Vec<Account> {
+    let mut out: Vec<Account> = Vec::new();
+    let mut add = |id: Option<String>, main: bool, name: String, dir: PathBuf, scheme: String| {
+        let key = account_key(&dir);
+        if out.iter().any(|a| a.key == key) { return; }
+        let prefix = format!("{}/", norm_path(&dir.join("projects")));
+        out.push(Account { id: id.unwrap_or_else(|| key.clone()), key, main, name, dir, scheme, prefix });
+    };
+    let m = cfg.get("mainAccount");
+    let ms = |k: &str, d: &str| m.and_then(|m| m.get(k)).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or(d).to_string();
+    add(Some("main".into()), true, ms("name", "Principal"), claude_dir(), ms("scheme", "vscode"));
+    for a in cfg.get("accounts").and_then(|v| v.as_array()).into_iter().flatten() {
+        let Some(dir) = a.get("dir").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else { continue };
+        let dir = PathBuf::from(dir);
+        let name = a.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from)
+            .unwrap_or_else(|| dir.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default());
+        let scheme = a.get("scheme").and_then(|v| v.as_str()).unwrap_or("vscode").to_string();
+        add(None, false, name, dir, scheme);
+    }
+    out
+}
+
+pub fn account_of_path<'a>(accounts: &'a [Account], tp: Option<&str>) -> &'a Account {
+    match tp {
+        Some(tp) if !tp.is_empty() => {
+            let n = norm_path(Path::new(tp));
+            accounts.iter().find(|a| n.starts_with(&a.prefix)).unwrap_or(&accounts[0])
+        }
+        _ => &accounts[0],
+    }
 }
 
 pub fn monitor_alive() -> bool {

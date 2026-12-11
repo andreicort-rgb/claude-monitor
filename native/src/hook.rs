@@ -231,3 +231,8 @@ pub fn run(raw: &str) {
         _ => { update_session(&input, json!({})); }
     }
 }
+
+/// A regra de proteção é um regex válido? (mesma sintaxe usada no is_excluded)
+pub fn regex_ok(p: &str) -> bool {
+    fancy_regex::Regex::new(&format!("(?i){p}")).is_ok()
+}

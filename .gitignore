@@ -1,3 +1,6 @@
 node_modules/
 dist/
 native/target/
+tauri/node_modules/
+tauri/src-tauri/target/
+tauri/src-tauri/gen/
