@@ -467,6 +467,12 @@ fn derive_state(hook: Option<&Value>, tr: Option<&Stats>, pend: &[&Value], now: 
     });
     let last_act = js::max(js::max(hook_at, ev.map(|e| e.ts.unwrap_or(0.0)).filter(|x| *x != 0.0).unwrap_or(0.0)), tr.map(|t| t.mtime).filter(|x| *x != 0.0).unwrap_or(0.0));
     if status == "working" && now - last_act > 15.0 * 60000.0 { status = "stalled".into(); }
+    // resposta encerrada, mas com comando ou subagente rodando em segundo plano: continua trabalhando
+    let bg = tr.map(|t| t.background).unwrap_or(0);
+    if bg > 0 && (status == "done" || status == "stalled") {
+        let n = if bg == 1 { "1 tarefa".to_string() } else { format!("{bg} tarefas") };
+        return ("working".into(), format!("Em segundo plano: {n} rodando"));
+    }
     let activity = activity.unwrap_or_else(|| if status == "done" { "Pronto: esperando seu próximo pedido".into() } else { "—".into() });
     (status, activity)
 }

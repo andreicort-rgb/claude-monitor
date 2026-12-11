@@ -117,6 +117,8 @@ pub struct FileState {
     pub phase: Vec<PhasePrompt>,
     pub limit_hit: Option<LimitHit>,
     pub mtime: f64,
+    /// tarefas em segundo plano abertas (comando com run_in_background ou subagente): id -> início
+    pub bg: IndexMap<String, f64>,
 }
 
 /// Resultado de `stats` (os campos do objeto que o JS devolve).
@@ -137,6 +139,8 @@ pub struct Stats {
     pub compactions: i64,
     pub phase_prompts: Vec<PhasePrompt>,
     pub limit_hit: Option<LimitHit>,
+    /// tarefas em segundo plano ainda rodando (iniciadas nas últimas 6 h)
+    pub background: usize,
     pub tokens: Tokens,
     pub context: Context,
     pub burn_per_min: f64,
@@ -331,6 +335,7 @@ impl TranscriptTracker {
             compactions: st.compactions,
             phase_prompts: st.phase.clone(),
             limit_hit: st.limit_hit.clone(),
+            background: st.bg.values().filter(|t| now - **t < 6.0 * 3_600_000.0).count(),
             tokens: Tokens { input, cache_read, cache_create, output },
             context: Context { used: st.last_context, size: ctx_size, pct: (st.last_context / ctx_size) * 100.0 },
             burn_per_min: js::round(recent / 5.0),
@@ -380,6 +385,24 @@ fn strip_pasted(txt: &str) -> String {
     out
 }
 
+/// Id da tarefa em segundo plano iniciada por este resultado de ferramenta, se for o caso
+fn bg_started(r: &Value) -> Option<String> {
+    let text = match r.get("content") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(a)) => a.iter().filter_map(|p| p.get("text").and_then(|t| t.as_str())).collect::<Vec<_>>().join("\n"),
+        _ => return None,
+    };
+    let after = |marker: &str| text.find(marker).map(|i| text[i + marker.len()..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect::<String>()).filter(|s| !s.is_empty());
+    if text.contains("running in background with ID: ") { return after("running in background with ID: "); }
+    if text.contains("agent launched") { return after("agentId: "); }
+    None
+}
+/// Ids das tarefas que terminaram (<task-notification> … <task-id>X</task-id>)
+fn bg_finished(t: &str) -> Vec<String> {
+    if !t.contains("<task-notification>") { return vec![]; }
+    t.split("<task-id>").skip(1).filter_map(|p| p.split("</task-id>").next()).map(|s| s.trim().to_string()).collect()
+}
+
 fn line(st: &mut FileState, l: &str) {
     if l.trim().is_empty() { return; }
     let Ok(o) = serde_json::from_str::<Value>(l) else { return };
@@ -417,6 +440,9 @@ fn line(st: &mut FileState, l: &str) {
                 Some(Value::Array(a)) => a.iter().filter(|p| p.get("type").and_then(|t| t.as_str()) == Some("tool_result")).collect(),
                 _ => vec![],
             };
+            // tarefa em segundo plano: começa no resultado da ferramenta e acaba no <task-notification>
+            for r in &results { if let Some(id) = bg_started(r) { st.bg.insert(id, ts); } }
+            if let Some(t) = txt { for id in bg_finished(t) { st.bg.shift_remove(&id); } }
             if !results.is_empty() {
                 for r in results { st.open_tools.shift_remove(&key_of(r.get("tool_use_id"))); }
                 st.ev = Some(Ev::new("result", ts));
@@ -598,5 +624,29 @@ mod tests {
         assert!(has_1m_suffix("claude-sonnet-4-1m"));
         assert!(!has_1m_suffix("claude-sonnet-4-1mx"));
         assert_eq!(strip_pasted("a<pasted_content x>b</pasted_content>c<d"), "a b c<d");
+    }
+}
+
+#[cfg(test)]
+mod tests_bg {
+    use super::*;
+    use serde_json::json;
+
+    fn feed(st: &mut FileState, v: Value) { line(st, &v.to_string()); }
+
+    #[test]
+    fn tarefas_em_segundo_plano() {
+        let mut st = FileState::default();
+        let res = |id: &str, text: &str| json!({ "type": "user", "timestamp": "2026-12-11T10:00:00Z", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": text }] } });
+        feed(&mut st, res("t1", "Command running in background with ID: bvx123. Output is being written to: C:\\x"));
+        feed(&mut st, json!({ "type": "user", "timestamp": "2026-12-11T10:00:01Z", "message": { "content": [{ "type": "tool_result", "tool_use_id": "t2", "content": [{ "type": "text", "text": "Async agent launched successfully.\nagentId: a2ab544575b9fb8b5 (internal ID)" }] }] } }));
+        assert_eq!(st.bg.keys().cloned().collect::<Vec<_>>(), vec!["bvx123", "a2ab544575b9fb8b5"]);
+        feed(&mut st, json!({ "type": "user", "timestamp": "2026-12-11T10:05:00Z", "message": { "content": "<task-notification>\n<task-id>bvx123</task-id>\n<status>completed</status>\n</task-notification>" } }));
+        assert_eq!(st.bg.len(), 1);
+        feed(&mut st, json!({ "type": "user", "timestamp": "2026-12-11T10:06:00Z", "message": { "content": "<task-notification><task-id>a2ab544575b9fb8b5</task-id><status>completed</status></task-notification>" } }));
+        assert!(st.bg.is_empty());
+        // resultado comum não abre tarefa
+        feed(&mut st, res("t3", "ok"));
+        assert!(st.bg.is_empty());
     }
 }
