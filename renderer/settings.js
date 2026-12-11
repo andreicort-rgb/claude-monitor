@@ -74,6 +74,14 @@
       ],
     },
     {
+      title: 'Rede',
+      items: [
+        { k: 'proxyMode', type: 'select', label: 'Proxy para as atualizações', options: [['manual', 'Manual (endereço abaixo)'], ['windows', 'O do Windows'], ['none', 'Sem proxy']], help: 'Entra com o login do Windows, sem pedir senha. Para testar: Atualizações → Procurar atualizações.' },
+        { k: 'proxyHost', type: 'text', label: 'Endereço IP do proxy', disabledIf: (c) => c.proxyMode !== 'manual' },
+        { k: 'proxyPort', type: 'number', label: 'Porta', min: 1, max: 65535, disabledIf: (c) => c.proxyMode !== 'manual' },
+      ],
+    },
+    {
       title: 'Alertas',
       items: [
         { k: 'alerts.notify', type: 'bool', label: 'Notificações do Windows' },
@@ -131,6 +139,7 @@
       const opts = (window.MONITOR_SOUNDS || []).map(([val, lab]) => `<option value="${val}" ${val === v ? 'selected' : ''}>${esc(lab)}</option>`).join('');
       return `<div class="num"><select data-k="${it.k}">${opts}</select><button class="btn" data-act="play" title="Ouvir">▶</button></div>`;
     }
+    if (it.type === 'text') return `<input type="text" class="txt" data-k="${it.k}" value="${esc(v ?? '')}" spellcheck="false">`;
     if (it.type === 'number') return `<div class="num"><input type="number" data-k="${it.k}" value="${esc(v)}" min="${it.min}" max="${it.max}"><span>${esc(it.unit || '')}</span></div>`;
     return '';
   }
@@ -251,6 +260,7 @@
       if (k === 'soundOnDone') window.playMonitorSound?.(e.target.value, data.cfg.soundVolume);
     }
     else if (e.target.type === 'number') { e.target.blur(); save(k, Number(e.target.value)); }
+    else if (e.target.type === 'text') { e.target.blur(); save(k, e.target.value); }
     else if (e.target.tagName === 'TEXTAREA') save(k, e.target.value.split('\n'));
   });
   document.addEventListener('keydown', (e) => {

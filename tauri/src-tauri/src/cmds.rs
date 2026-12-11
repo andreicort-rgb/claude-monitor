@@ -181,6 +181,12 @@ pub async fn save_settings(patch: Map<String, Value>) -> Value {
         for k in CARD_KEYS { if let Some(v) = cards.get(k) { c.insert(k.into(), json!(v.as_bool().unwrap_or(false))); } }
         if !c.is_empty() { out.insert("cards".into(), Value::Object(c)); }
     }
+    if let Some(v) = patch.get("proxyMode") { let m = v.as_str().unwrap_or(""); out.insert("proxyMode".into(), json!(if ["manual", "windows", "none"].contains(&m) { m } else { "manual" })); }
+    if let Some(v) = patch.get("proxyHost") {
+        let h: String = v.as_str().unwrap_or("").trim().chars().filter(|c| c.is_ascii_alphanumeric() || ".-_".contains(*c)).take(100).collect();
+        if h.is_empty() { errors.insert("proxyHost".into(), json!("Informe o endereço do proxy")); } else { out.insert("proxyHost".into(), json!(h)); }
+    }
+    if let Some(n) = patch.get("proxyPort").and_then(|v| num(v, 1.0, 65535.0)) { out.insert("proxyPort".into(), json!(n as i64)); }
     if let Some(v) = patch.get("soundOnDone") { let sn = v.as_str().unwrap_or(""); out.insert("soundOnDone".into(), json!(if SOUNDS.contains(&sn) { sn } else { "none" })); }
     for (k, lo, hi) in NUM_KEYS { if let Some(n) = patch.get(k).and_then(|v| num(v, lo, hi)) { out.insert(k.into(), json!(n as i64)); } }
     if let Some(n) = patch.get("contextWindow").and_then(|v| v.as_f64()) { if [0.0, 200000.0, 400000.0, 1000000.0].contains(&n) { out.insert("contextWindow".into(), json!(n as i64)); } }

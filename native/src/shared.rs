@@ -107,6 +107,10 @@ pub fn defaults() -> Value {
         "questionTimeoutSec": 600,
         "permissionTimeoutSec": 300,
         "usageApi": true,
+        // proxy para baixar atualizações: manual (padrão, o da empresa) | windows (o do sistema) | none
+        "proxyMode": "manual",
+        "proxyHost": "192.168.15.250",
+        "proxyPort": 3128,
         "usageApiIntervalSec": 60,
         "mainAccount": { "name": "Principal", "scheme": "vscode" },
         "accounts": [],
@@ -121,7 +125,7 @@ pub fn defaults() -> Value {
         "displayId": null,
         "edgeAlong": 0.5,
         "theme": "black",
-        "cards": { "activity": true, "context": true, "stats": true, "spark": true, "buttons": true, "footer": true },
+        "cards": { "activity": false, "context": true, "stats": false, "spark": false, "buttons": false, "footer": true },
         "activeWindowMin": 240,
         "contextWindow": 400000,
         "alerts": { "notify": true, "contextWarnPct": 60, "contextCritPct": 80, "burnTokensPerMin": 60000, "limitWarnPct": 80 }
