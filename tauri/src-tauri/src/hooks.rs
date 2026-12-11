@@ -41,7 +41,7 @@ pub fn migrate() {
     for acc in S::account_list(&cfg) {
         if H::status(&acc.dir, &exe) != H::Status::Other { continue; }
         let txt = std::fs::read_to_string(H::settings_of(&acc.dir)).unwrap_or_default().to_lowercase().replace("\\\\", "/").replace('\\', "/");
-        let ours = txt.contains(&bin) || txt.contains("claude-monitor/resources/app.asar.unpacked/hooks/monitor-hook.js");
+        let ours = txt.contains(&bin) || txt.contains("/resources/app.asar.unpacked/hooks/monitor-hook.js") /* versão Electron */;
         if !ours { continue; }
         match H::install(&acc.dir, &exe, false) {
             Ok(_) => eprintln!("hooks atualizados para o executável nativo: {}", acc.dir.display()),

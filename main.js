@@ -165,7 +165,7 @@ const EDGE_LEN_H = 240;    // comprimento da tira no topo/inferior
 
 const FREE_HEIGHT = 0.72; // altura do painel solto, em fração da área de trabalho
 const TOP_CARD = 300;     // largura de cada card na posição Topo
-const TOP_SIDE = 270;     // coluna dos medidores na posição Topo
+const TOP_SIDE = 294;     // coluna dos medidores na posição Topo
 
 function clampTo(wa, b) {
   b.x = Math.round(Math.min(Math.max(b.x, wa.x), wa.x + wa.width - b.width));

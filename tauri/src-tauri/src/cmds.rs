@@ -50,6 +50,8 @@ pub fn set_startup(on: bool) {
     let app = &st::ctx().app;
     let al = app.autolaunch();
     let _ = if on { al.enable() } else { al.disable() };
+    // a escolha fica guardada: a atualização reinstala o app e apaga a chave do registro
+    st::save(json!({ "startup": on }));
     crate::tray::refresh();
     notify_settings();
 }

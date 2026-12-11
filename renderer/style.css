@@ -257,7 +257,7 @@ pre.tool-input {
 /* ---------- Posição Topo: mini em faixa horizontal; painel com os cards lado a lado ---------- */
 body.top .panel { border: 1px solid var(--line); border-top: 0; border-radius: 0 0 12px 12px; }
 body.top:not(.collapsed) #full {
-  display: grid; grid-template-columns: var(--gcol, 272px) 1fr; grid-template-rows: auto auto auto 1fr; min-height: 0;
+  display: grid; grid-template-columns: var(--gcol, 296px) 1fr; grid-template-rows: auto auto auto 1fr; min-height: 0;
 }
 body.top .head { grid-column: 1; grid-row: 1; }
 body.top .gauges-wrap { grid-column: 1; grid-row: 2; }

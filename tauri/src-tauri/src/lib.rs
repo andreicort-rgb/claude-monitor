@@ -18,14 +18,25 @@ use tauri_plugin_autostart::ManagerExt;
 /// Primeira vez do app (ou vindo da versão Electron): inicia com o Windows e cuida dos hooks
 fn first_run() {
     let cfg = state::lock().cfg.clone();
-    if cfg!(debug_assertions) || state::b(&cfg, "tauriInit") { return; }
+    if cfg!(debug_assertions) { return; }
+    // atualização reinstala o app e apaga a chave de inicialização: volta a registrar se era para iniciar
+    if state::b(&cfg, "tauriInit") {
+        if cfg.get("startup").and_then(|v| v.as_bool()).unwrap_or(true) && !state::ctx().app.autolaunch().is_enabled().unwrap_or(false) {
+            cmds::set_startup(true);
+        }
+        return;
+    }
     let from_electron = state::b(&cfg, "packagedInit");
     state::save(json!({ "tauriInit": true, "packagedInit": true }));
     cmds::set_startup(true);
     let exe = state::lock().native_hook.clone();
-    if hooks::status_of(&S::claude_dir(), exe.as_deref()) != "ok" {
-        // quem já usava o monitor (Electron) tinha os hooks: reinstala sem perguntar
-        if from_electron { let _ = hooks::install_quiet("main"); } else { hooks::install_dialog("main".into(), true); }
+    if from_electron {
+        // quem já usava o monitor (Electron) tinha os hooks: garante em todas as contas, sem perguntar
+        for acc in S::account_list(&cfg) {
+            if hooks::status_of(&acc.dir, exe.as_deref()) != "ok" { let _ = hooks::install_quiet(&acc.id); }
+        }
+    } else if hooks::status_of(&S::claude_dir(), exe.as_deref()) != "ok" {
+        hooks::install_dialog("main".into(), true);
     }
 }
 

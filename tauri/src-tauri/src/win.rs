@@ -13,7 +13,7 @@ const EDGE_LEN: f64 = 170.0;
 const EDGE_LEN_H: f64 = 240.0;
 const FREE_HEIGHT: f64 = 0.72;
 const TOP_CARD: f64 = 300.0;
-const TOP_SIDE: f64 = 270.0;
+const TOP_SIDE: f64 = 294.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct R {

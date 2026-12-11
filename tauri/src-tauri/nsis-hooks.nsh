@@ -3,17 +3,28 @@
 !include "FileFunc.nsh"
 
 !macro NSIS_HOOK_PREINSTALL
-  ; Versão anterior (Electron, em %LOCALAPPDATA%\Programs\claude-monitor): fecha e desinstala em
-  ; silêncio. Com --updated o desinstalador dela NÃO tira os hooks: o app novo os troca sozinho
-  ; pelo executável nativo (de todas as contas) ao abrir.
-  IfFileExists "$LOCALAPPDATA\Programs\claude-monitor\Uninstall Claude Monitor.exe" 0 cm_no_electron
-    nsExec::Exec `powershell -NoProfile -NonInteractive -Command "Get-Process | Where-Object { $$_.Path -like '*\Programs\claude-monitor\*' } | Stop-Process -Force"`
-    ExecWait `"$LOCALAPPDATA\Programs\claude-monitor\Uninstall Claude Monitor.exe" /S --updated _?=$LOCALAPPDATA\Programs\claude-monitor`
-    Delete "$LOCALAPPDATA\Programs\claude-monitor\Uninstall Claude Monitor.exe"
-    RMDir /r "$LOCALAPPDATA\Programs\claude-monitor"
-    ; inicialização com o Windows da versão Electron (a nova registra a sua)
+  ; Versão anterior (Electron, em %LOCALAPPDATA%\Programs\Claude Monitor): fecha e apaga.
+  ; Não roda o desinstalador dela, que tiraria os hooks do Claude Code: o app novo os troca
+  ; sozinho pelo executável nativo (de todas as contas) ao abrir.
+  StrCpy $R9 "$LOCALAPPDATA\Programs\Claude Monitor"
+  IfFileExists "$R9\resources\app.asar" cm_electron 0
+  StrCpy $R9 "$LOCALAPPDATA\Programs\claude-monitor"
+  IfFileExists "$R9\resources\app.asar" cm_electron cm_no_electron
+  cm_electron:
+    nsExec::Exec `powershell -NoProfile -NonInteractive -Command "Get-Process | Where-Object { $$_.Path -like '$R9\*' } | Stop-Process -Force"`
+    Sleep 1500 ; os processos fechados ainda soltam os arquivos
+    RMDir /r "$R9"
+    IfFileExists "$R9\*.*" 0 +3
+      Sleep 2000
+      RMDir /r "$R9"
+    ; entrada em "Aplicativos instalados" (UUID que o electron-builder gera do appId local.claude-monitor)
+    DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\1bdb5d1d-e965-5534-8dca-179c668dc89e"
+    ; inicialização com o Windows da versão Electron (a nova registra a sua ao abrir)
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "local.claude-monitor"
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Claude Monitor"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "electron.app.Claude Monitor"
+    ; atalhos antigos (o instalador novo cria os seus logo depois)
+    Delete "$DESKTOP\Claude Monitor.lnk"
+    Delete "$SMPROGRAMS\Claude Monitor.lnk"
   cm_no_electron:
 !macroend
 
