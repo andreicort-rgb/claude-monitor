@@ -151,12 +151,10 @@ pub fn full_bounds(s: &Inner) -> R {
         let wa = d.wa;
         let (w, h) = full_size(s, &d);
         if is_horiz(c) { return clamp_to(wa, R { x: wa.x + along(c) * wa.w - w / 2.0, y: h_y(c, wa, h), w, h }); }
-        // aberto pelo mouse: o painel cobre a tira/mini (senão o mouse ficava fora e ele fechava e reabria)
-        let mut y = wa.y;
-        if auto_hide_on(c) {
-            let m = snapped_mini(s);
-            if m.y + m.h > y + h { y = m.y + m.h - h; }
-        }
+        // centralizado na altura do mini (ajustado se encostar no topo ou no rodapé da tela):
+        // o painel abre "a partir" do mini e o cobre (senão o mouse ficava fora e ele fechava e reabria)
+        let m = snapped_mini(s);
+        let y = m.y + m.h / 2.0 - h / 2.0;
         let x = if side(c) == "left" { wa.x } else { wa.x + wa.w - w };
         return clamp_to(wa, R { x, y, w, h });
     }
@@ -193,8 +191,13 @@ pub fn win_rect(w: &WebviewWindow) -> R {
 pub fn place(s: &mut Inner, r: R) {
     s.own_move_until = now() + 500;
     if let Some(w) = main_win() {
-        let _ = w.set_size(PhysicalSize::new(r.w.round() as u32, r.h.round() as u32));
-        let _ = w.set_position(PhysicalPosition::new(r.x.round() as i32, r.y.round() as i32));
+        // o passo intermediário (tamanho novo na posição velha, ou o contrário) cai sempre na fase
+        // em que o painel está fora da vista: crescendo, muda o tamanho antes; encolhendo, a posição
+        let cur = win_rect(&w);
+        let size = PhysicalSize::new(r.w.round() as u32, r.h.round() as u32);
+        let pos = PhysicalPosition::new(r.x.round() as i32, r.y.round() as i32);
+        if r.w * r.h >= cur.w * cur.h { let _ = w.set_size(size); let _ = w.set_position(pos); }
+        else { let _ = w.set_position(pos); let _ = w.set_size(size); }
     }
 }
 

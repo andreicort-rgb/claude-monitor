@@ -355,3 +355,7 @@ body.slid[data-slide-dir="right"] #panel { transform: translateX(105%); }
 body.slid[data-slide-dir="left"] #panel { transform: translateX(-105%); }
 body.slid[data-slide-dir="top"] #panel { transform: translateY(-105%); }
 body.slid[data-slide-dir="bottom"] #panel { transform: translateY(105%); }
+
+/* medição antes de abrir pelo mouse: o painel com a largura de aberto (a janela ainda é a do mini) */
+body.measure:not(.top) #panel { width: 330px; }
+body.measure.top #panel { width: 8000px; }

@@ -271,34 +271,35 @@
     renderModal();
     // Topo: a janela fica com a altura do conteúdo (card mais alto ou coluna dos medidores)
     if (!horiz) { document.body.style.removeProperty('--gmax'); document.body.style.removeProperty('--gcol'); }
-    if (horiz && !config.collapsed) requestAnimationFrame(() => {
-      const top = $('panel').getBoundingClientRect().top;
-      const cards = [...document.querySelectorAll('#sessions .card, #sessions .empty')];
-      const tallest = Math.max(0, ...cards.map((c) => c.scrollHeight + 2));
-      const sb = $('sessions');
-      const bar = sb.scrollWidth > sb.clientWidth + 1 ? 10 : 0; // espaço da barra de rolagem
-      const right = sb.getBoundingClientRect().top - top + tallest + 14 + bar;
-      const leftEl = $('hint').textContent ? $('hint') : $('source');
-      const left = leftEl.getBoundingClientRect().bottom - top + 10;
-      // largura: até o fim do último card (com a rolagem, se houver)
-      const pl = $('panel').getBoundingClientRect().left;
-      const box = $('sessions');
-      const last = box.lastElementChild;
-      const w = last ? last.getBoundingClientRect().right + box.scrollLeft - pl + 10 : 0;
-      api.setTopHeight?.({ h: Math.ceil(Math.max(left, right)), w: Math.ceil(w) });
-    });
-    if (!horiz && !config.collapsed) requestAnimationFrame(() => {
-      const top = $('panel').getBoundingClientRect().top;
-      const box = $('sessions');
-      const last = box.lastElementChild;
-      const end = last ? last.getBoundingClientRect().bottom + box.scrollTop : box.getBoundingClientRect().top;
-      const hint = $('hint').textContent ? $('hint').getBoundingClientRect().height : 0;
-      api.setSideHeight?.(Math.ceil(end - top + 10 + hint));
-    });
+    if (!config.collapsed) requestAnimationFrame(() => measureFull(horiz));
     if (config.collapsed && !config.edge) requestAnimationFrame(() => {
       const r = $('panel').getBoundingClientRect();
       api.setMiniHeight?.({ w: Math.ceil(r.width), h: Math.ceil(r.height), top: horiz });
     });
+  }
+
+  // Tamanho do painel aberto (até o último card), mandado ao processo principal.
+  // Também roda antes de abrir pelo mouse, com o painel ainda fora da vista, para a janela
+  // já abrir no tamanho certo (antes abria grande e encolhia).
+  function measureFull(horiz) {
+    const top = $('panel').getBoundingClientRect().top;
+    const box = $('sessions');
+    const last = box.lastElementChild;
+    if (horiz) {
+      // Topo/Inferior: altura do card mais alto (ou da coluna dos medidores) e largura até o último card
+      const cards = [...document.querySelectorAll('#sessions .card, #sessions .empty')];
+      const tallest = Math.max(0, ...cards.map((c) => c.scrollHeight + 2));
+      const bar = box.scrollWidth > box.clientWidth + 1 ? 10 : 0; // espaço da barra de rolagem
+      const right = box.getBoundingClientRect().top - top + tallest + 14 + bar;
+      const leftEl = $('hint').textContent ? $('hint') : $('source');
+      const left = leftEl.getBoundingClientRect().bottom - top + 10;
+      const pl = $('panel').getBoundingClientRect().left;
+      const w = last ? last.getBoundingClientRect().right + box.scrollLeft - pl + 10 : 0;
+      return api.setTopHeight?.({ h: Math.ceil(Math.max(left, right)), w: Math.ceil(w) });
+    }
+    const end = last ? last.getBoundingClientRect().bottom + box.scrollTop : box.getBoundingClientRect().top;
+    const hint = $('hint').textContent ? $('hint').getBoundingClientRect().height : 0;
+    return api.setSideHeight?.(Math.ceil(end - top + 10 + hint));
   }
 
   // ---------- atualização ----------
@@ -478,13 +479,26 @@
       api.slideAck(seq);
     };
     if (phase === 'in' || phase === 'out') slidingNow = true;
-    if (phase === 'prep' || phase === 'reset') {
+    if (phase === 'prep') {
+      // painel completo fora da vista; mede com a largura dele (a janela ainda é a do mini)
       b.classList.remove('slide-anim');
-      b.classList.toggle('slid', phase === 'prep');
-      requestAnimationFrame(() => requestAnimationFrame(ack)); // já pintado assim
-      setTimeout(ack, 60); // reserva, se os quadros estiverem parados
+      b.classList.add('slid', 'measure');
+      if (state) { state.config.collapsed = false; render(); }
+      const horiz = ['top', 'bottom'].includes(state?.config?.side);
+      requestAnimationFrame(() => {
+        Promise.resolve(measureFull(horiz)).catch(() => {}).then(() => requestAnimationFrame(ack));
+      });
+      setTimeout(ack, 400); // reserva, se os quadros estiverem parados
       return;
     }
+    if (phase === 'reset') {
+      b.classList.remove('slide-anim', 'measure');
+      b.classList.remove('slid');
+      requestAnimationFrame(() => requestAnimationFrame(ack)); // já pintado assim
+      setTimeout(ack, 60);
+      return;
+    }
+    b.classList.remove('measure'); // a janela já está no tamanho do painel
     const onEnd = (e) => { if (e.target === panel && e.propertyName === 'transform') { panel.removeEventListener('transitionend', onEnd); ack(); } };
     panel.addEventListener('transitionend', onEnd);
     setTimeout(() => { panel.removeEventListener('transitionend', onEnd); ack(); }, phase === 'in' ? 560 : 480);

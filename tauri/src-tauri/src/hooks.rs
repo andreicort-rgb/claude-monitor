@@ -31,6 +31,22 @@ pub fn status_of(dir: &Path, exe: Option<&Path>) -> &'static str {
     match st { H::Status::Ok => "ok", H::Status::Other => "other", H::Status::None => "none" }
 }
 
+/// Ao abrir: hooks que sumiram voltam (a atualização da 3.0.0 rodava o desinstalador antigo, que
+/// os apagava), a não ser que você os tenha removido pelo menu dessa conta.
+pub fn ensure() {
+    let (exe, cfg) = { let s = lock(); (s.native_hook.clone(), s.cfg.clone()) };
+    let Some(exe) = exe else { return };
+    if cfg!(debug_assertions) || !crate::state::b(&cfg, "tauriInit") { return; } // primeira vez: quem cuida é o first_run
+    for acc in S::account_list(&cfg) {
+        let off = cfg.get("hooksOff").and_then(|m| m.get(&acc.id)).and_then(|v| v.as_bool()).unwrap_or(false);
+        if off || H::status(&acc.dir, &exe) != H::Status::None { continue; }
+        match H::install(&acc.dir, &exe, false) {
+            Ok(_) => eprintln!("hooks reinstalados (tinham sumido): {}", acc.dir.display()),
+            Err(e) => eprintln!("reinstalar hooks {}: {e}", acc.dir.display()),
+        }
+    }
+}
+
 /// App atualizado (ou vindo da versão Electron): hooks deste monitor passam para o executável atual.
 /// Só mexe nos que apontam para o hook do monitor (Node da versão Electron ou cópia em ~/.claude-monitor/bin).
 pub fn migrate() {
@@ -74,6 +90,7 @@ fn account(id: &str) -> S::Account {
 
 pub fn install_quiet(id: &str) -> Result<Vec<String>, String> {
     let acc = account(id);
+    crate::state::save(serde_json::json!({ "hooksOff": { acc.id.clone(): false } }));
     let exe = lock().native_hook.clone().ok_or("Executável dos hooks não encontrado no app.")?;
     H::install(&acc.dir, &exe, false)
 }
@@ -111,6 +128,8 @@ pub fn uninstall_dialog(id: String) {
             .blocking_show();
         if !ok { return; }
         let log = H::uninstall(&acc.dir);
+        // removidos por você: o app não os reinstala sozinho ao abrir
+        crate::state::save(serde_json::json!({ "hooksOff": { acc.id.clone(): true } }));
         app.dialog().message(log.join("\n")).title("Hooks removidos").kind(MessageDialogKind::Info).blocking_show();
         crate::tray::refresh();
         crate::cmds::notify_settings();

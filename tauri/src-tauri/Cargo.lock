@@ -545,7 +545,7 @@ dependencies = [
 
 [[package]]
 name = "claude-monitor"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "claude-monitor-hook",
  "notify",

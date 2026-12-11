@@ -60,6 +60,7 @@ pub fn run() {
             let exe = hooks::prepare(&handle);
             state::lock().native_hook = exe;
             hooks::migrate();
+            hooks::ensure();
             std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_secs(60)); hooks::cleanup(); });
             tray::create(&handle)?;
             if let Some(w) = app.get_webview_window("main") {

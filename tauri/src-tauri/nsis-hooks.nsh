@@ -39,9 +39,17 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  ; Desinstalação feita pelo usuário (não silenciosa, como numa atualização): tira os hooks do
-  ; Claude Code de todas as contas, senão eles apontariam para um executável apagado
+  ; Só numa desinstalação feita pelo usuário tira os hooks do Claude Code (de todas as contas).
+  ; Atualização e reinstalação rodam este desinstalador em modo silencioso (/S), passivo (/P)
+  ; ou com /UPDATE: aí os hooks ficam (o app novo os usa).
   IfSilent cm_keep_hooks
+  ${un.GetParameters} $R0
+  ClearErrors
+  ${un.GetOptions} $R0 "/P" $R1
+  IfErrors 0 cm_keep_hooks
+  ClearErrors
+  ${un.GetOptions} $R0 "/UPDATE" $R1
+  IfErrors 0 cm_keep_hooks
     nsExec::Exec `"$INSTDIR\native\claude-monitor-hook.exe" uninstall-hooks`
   cm_keep_hooks:
 !macroend

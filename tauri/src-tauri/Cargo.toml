@@ -1,6 +1,6 @@
 [package]
 name = "claude-monitor"
-version = "3.0.0"
+version = "3.0.1"
 description = "Painel discreto de consumo de tokens e sessões do Claude Code"
 edition = "2021"
 publish = false
