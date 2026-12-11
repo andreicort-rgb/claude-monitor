@@ -50,6 +50,7 @@ pub fn start() {
     let (tx, rx) = channel::<()>();
     *st::ctx().tick_tx.lock().unwrap() = Some(tx.clone());
     restart_watchers();
+    let _ = tx.send(()); // primeira coleta já, sem esperar o ciclo
     // garantia: a cada POLL_MS mesmo sem evento
     let t2 = tx.clone();
     std::thread::spawn(move || loop { std::thread::sleep(Duration::from_millis(POLL_MS)); if t2.send(()).is_err() { break; } });
