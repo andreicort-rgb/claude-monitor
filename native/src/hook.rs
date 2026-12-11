@@ -81,6 +81,51 @@ fn new_id() -> String {
     format!("{}-{}", now_ms(), s)
 }
 
+/// Percebe quando a pergunta/aprovação foi respondida no próprio editor: o resultado
+/// da ferramenta aparece no transcript e o pedido sai do monitor (senão ficava até vencer).
+struct ElsewhereWatch { path: PathBuf, from: u64, needle: Option<String> }
+
+impl ElsewhereWatch {
+    fn new(input: &Value) -> Self {
+        let path = PathBuf::from(str_of(input, "transcript_path"));
+        let from = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let id = match str_of(input, "tool_use_id") {
+            "" => Self::last_tool_use(&path, str_of(input, "tool_name"), input.get("tool_input")),
+            s => Some(s.to_string()),
+        };
+        ElsewhereWatch { path, from, needle: id.map(|i| format!("\"tool_use_id\":\"{i}\"")) }
+    }
+
+    /// id do último tool_use com esse nome e essa entrada
+    fn last_tool_use(path: &PathBuf, tool: &str, tool_input: Option<&Value>) -> Option<String> {
+        if tool.is_empty() { return None; }
+        let text = fs::read_to_string(path).ok()?;
+        for line in text.lines().rev().take(400) {
+            if !line.contains("\"tool_use\"") { continue; }
+            let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+            let Some(items) = v.pointer("/message/content").and_then(|c| c.as_array()) else { continue };
+            for it in items.iter().rev() {
+                if it.get("type").and_then(|t| t.as_str()) != Some("tool_use") { continue; }
+                if it.get("name").and_then(|t| t.as_str()) != Some(tool) { continue; }
+                if tool_input.map_or(true, |ti| it.get("input") == Some(ti)) {
+                    return it.get("id").and_then(|t| t.as_str()).map(String::from);
+                }
+            }
+        }
+        None
+    }
+
+    fn answered(&self) -> bool {
+        let Some(needle) = &self.needle else { return false };
+        use std::io::{Read, Seek, SeekFrom};
+        let Ok(mut f) = fs::File::open(&self.path) else { return false };
+        if f.seek(SeekFrom::Start(self.from)).is_err() { return false; }
+        let mut buf = Vec::new();
+        if f.read_to_end(&mut buf).is_err() { return false; }
+        String::from_utf8_lossy(&buf).contains(needle.as_str())
+    }
+}
+
 /// Grava o pedido em pending/ e espera a resposta do monitor em answers/.
 fn wait_for_answer(input: &Value, kind: &str, payload: Value, timeout_sec: u64) -> Option<Value> {
     let id = new_id();
@@ -95,13 +140,17 @@ fn wait_for_answer(input: &Value, kind: &str, payload: Value, timeout_sec: u64) 
     p.insert("timeoutSec".into(), json!(timeout_sec));
     p.insert("pid".into(), json!(std::process::id()));
     if let Value::Object(e) = payload { for (k, v) in e { p.insert(k, v); } }
+    let watch = ElsewhereWatch::new(input);
     write_json(&p_file, &Value::Object(p));
     let deadline = now_ms() + timeout_sec * 1000;
     let mut ans = None;
+    let mut tick = 0u32;
     while now_ms() < deadline {
         std::thread::sleep(Duration::from_millis(300));
         if let Some(a) = read_json(&a_file) { ans = Some(a); break; }
         if !p_file.exists() { break; } // cancelado pelo monitor
+        tick += 1;
+        if tick % 3 == 0 && watch.answered() { break; } // respondido no editor
     }
     let _ = fs::remove_file(&p_file);
     let _ = fs::remove_file(&a_file);
