@@ -15,6 +15,20 @@ const ALERT_NUM: [(&str, f64, f64); 4] = [("contextWarnPct", 10.0, 100.0), ("con
 const SOUNDS: [&str; 13] = ["none", "chime", "drop", "chord", "pop", "soft", "marimba", "ping", "harp", "bowl", "rise", "bubble", "digital"];
 pub const SCHEMES: [(&str, &str); 3] = [("vscode", "VS Code"), ("vscodium", "VSCodium"), ("vscode-insiders", "VS Code Insiders")];
 
+/// A regra antiga "RDB\\d" barrava até leitura em base RDB: troca pela que só barra escrita
+/// (só em quem gravou a lista; quem usa o padrão já recebe a nova).
+pub fn migrate_rules() {
+    let file = S::state_dir().join("config.json");
+    let mut raw = S::read_obj(&file);
+    let Some(Value::Array(list)) = raw.get("autoApproveExclude").cloned() else { return };
+    if !list.iter().any(|v| v.as_str() == Some("RDB\\d")) { return; }
+    let new_rule = S::defaults()["autoApproveExclude"].as_array().and_then(|a| a.iter().find(|v| v.as_str().map_or(false, |s| s.starts_with("^(?=[\\s\\S]*RDB"))).cloned());
+    let Some(new_rule) = new_rule else { return };
+    let list: Vec<Value> = list.into_iter().map(|v| if v.as_str() == Some("RDB\\d") { new_rule.clone() } else { v }).collect();
+    raw.insert("autoApproveExclude".into(), Value::Array(list));
+    S::write_json(&file, &Value::Object(raw));
+}
+
 pub fn notify_settings() {
     let _ = st::ctx().app.emit_to("settings", "settings-changed", ());
 }

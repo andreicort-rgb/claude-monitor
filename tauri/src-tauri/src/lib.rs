@@ -57,6 +57,7 @@ pub fn run() {
             let handle = app.handle().clone();
             state::init(handle.clone());
             S::ensure_dirs();
+            cmds::migrate_rules();
             let exe = hooks::prepare(&handle);
             state::lock().native_hook = exe;
             hooks::migrate();

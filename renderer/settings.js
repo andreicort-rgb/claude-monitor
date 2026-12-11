@@ -61,6 +61,7 @@
       items: [
         { k: 'questionsInMonitor', type: 'bool', label: 'Responder perguntas do Claude no monitor' },
         { k: 'permissionsInMonitor', type: 'bool', label: 'Aprovar permissões no monitor', help: 'Desligado: o que não for autoaprovado volta para o Claude Code.' },
+        { k: 'autoApproveExclude', type: 'lines', label: 'Nunca autoaprovar (regras de proteção)', help: 'Uma expressão regular por linha, sem diferenciar maiúsculas, testada contra "ferramenta + entrada". O que casar vai para o modal em vez de ser autoaprovado. A regra de RDB barra só escrita (set/kill/merge em global, UPDATE/DELETE, %Save…); leitura passa.' },
         { k: 'questionTimeoutSec', type: 'number', label: 'Esperar resposta de pergunta por', unit: 's', min: 30, max: 3600 },
         { k: 'permissionTimeoutSec', type: 'number', label: 'Esperar aprovação por', unit: 's', min: 30, max: 3600 },
       ],

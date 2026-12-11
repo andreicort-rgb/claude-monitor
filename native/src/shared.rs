@@ -97,7 +97,8 @@ pub fn defaults() -> Value {
             "git\\s+push\\b[^\"]*(--force|-f\\b)",
             "git\\s+reset\\s+--hard",
             "git\\s+clean\\s+-[a-z]*f",
-            "RDB\\d",
+            // escrita (set/kill/merge em global, UPDATE/DELETE, %Save…) numa base RDB; leitura passa
+            "^(?=[\\s\\S]*RDB\\d)(?=[\\s\\S]*(\\b(set|s|kill|k|zkill|merge|m)\\s+\\^|\\b(insert\\s+into|delete\\s+from|truncate\\s+table)\\b|\\bupdate\\s+\\S+\\s+set\\b|%(Save|Delete|DeleteId|KillExtent)\\(|\"mode\"\\s*:\\s*\"(set|put|kill|delete)\"))",
             "DROP\\s+(TABLE|DATABASE)",
             "global_kill"
         ],
